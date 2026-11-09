@@ -2609,6 +2609,7 @@ GameObject:
   - component: {fileID: 1964602100}
   - component: {fileID: 1964602099}
   - component: {fileID: 1964602098}
+  - component: {fileID: 1964602102}
   m_Layer: 0
   m_Name: '[Building Block] PICO Hand Tracking XR Origin (XR Rig)'
   m_TagString: Untagged
@@ -2694,6 +2695,25 @@ MonoBehaviour:
   m_CameraFloorOffsetObject: {fileID: 773190229}
   m_RequestedTrackingOriginMode: 1
   m_CameraYOffset: 1.1176
+--- !u!114 &1964602102
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1964602097}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b436eecc22e5482284bbc90cf43a5cb8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  xrOrigin: {fileID: 1964602100}
+  centerTarget: {fileID: 1396321854}
+  recenterOnStart: 1
+  recenterOnResume: 1
+  presencePollInterval: 0.2
+  settleDelay: 0.2
+  minRecenterInterval: 0.75
 --- !u!4 &1964602101
 Transform:
   m_ObjectHideFlags: 0
