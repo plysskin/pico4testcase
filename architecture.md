@@ -14,6 +14,9 @@
 
 Сценарий целиком описан данными в JSON — код сценария не меняется при правке контента.
 
+При каждом надевании шлема приложение автоматически центрируется: XR Origin поворачивается
+вокруг головы так, чтобы экран видео оказался перед пользователем.
+
 ---
 
 ## 2. Стек
@@ -43,7 +46,7 @@ Assets/
 ├─ Scenes/
 │  ├─ SampleScene 1.unity      ← рабочая сцена (входит в сборку)
 │  └─ SampleScene.unity        ← шаблонная сцена URP/XRI, в сборку не входит
-├─ Scripts/                    ← вся игровая логика (12 файлов)
+├─ Scripts/                    ← вся игровая логика (14 файлов)
 ├─ Resources/                  ← контент, загружаемый по имени в рантайме
 │  ├─ scenario.json            ← граф сценария
 │  ├─ video_1..3.wmv           ← SBS-видео (источники)
@@ -68,7 +71,7 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 
 | Объект | Роль |
 |---|---|
-| `[Building Block] PICO Hand Tracking XR Origin (XR Rig)` | XR Origin + настройка трекинга рук; база для камеры |
+| `[Building Block] PICO Hand Tracking XR Origin (XR Rig)` | XR Origin + настройка трекинга рук; база для камеры; на объекте — `tcHeadsetRecenter` (центрирование при надевании шлема) |
 | `Camera Offset` → `Main Camera` | Камера VR (`Target Eye = Both`, `TrackedPoseDriver`), единственная активная |
 | `XR Interaction Manager` | Менеджер XRI (рейкасты/интеракторы) |
 | `EventSystem` | Обработка UI-событий uGUI |
@@ -101,6 +104,7 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 | `tcScenarioUI` | Показ/скрытие кнопок и текста финала, подписка на кнопки, отладочные клавиши 1–4 |
 | `tcVirtualButton` | «Нажатие» кнопки: коллайдер + `Press()` → `tcScenarioUI.ButtonPressed(choice)` |
 | `tcFovPanelAnchor` | Ставит панель кнопок в нижнюю часть поля зрения: 0.5 м от глаз, 32° ниже оси взгляда, лицом к пользователю |
+| `tcHeadsetRecenter` | Определяет надевание шлема (proximity sensor / возврат из паузы) и поворачивает XR Origin вокруг головы на `-yaw`, чтобы центр `VideoScreen` оказался перед пользователем |
 | `tcHandControler` | Каждый кадр: кончик пальца из `PXR_Hand` → `Physics.OverlapSphere` → ближайшая `tcVirtualButton` → `Press()` |
 | `ScenarioNode` (ScriptableObject) | Альтернативная, **не используемая в рантайме** модель узла (осталась от ранней версии) |
 | `MouseButtonTester`, `VideoPlayerTest` | Отладочные утилиты (мышь в редакторе, принудительный Play) |
@@ -132,6 +136,12 @@ tcVirtualButton.Press() → tcScenarioUI.ButtonPressed(choice)
 
 Для узла Ending: показывается endingText, кнопки A/B скрыты, доступен Restart.
 ```
+
+При надевании шлема `tcHeadsetRecenter` срабатывает по presence/resume (или по клавише `R`
+в редакторе) и вызывает `Recenter()`: вычисляется разница между текущим yaw камеры и yaw
+на `VideoScreen` (или на мировой `+Z`), затем `XROrigin.RotateAroundCameraUsingOriginUp`
+поворачивает XR Origin вокруг головы на эту разницу. Позиция головы, текущий узел и
+воспроизведение не меняются.
 
 `tcScenarioUI.Update()` каждый кадр вызывает `RefreshUI()` — видимость кнопок и текста
 выводится из состояния `ScenarioManager` (`CurrentNode`, `isVideoFinished`), а не хранится в UI.
@@ -206,6 +216,12 @@ tcVirtualButton.Press() → tcScenarioUI.ButtonPressed(choice)
   движение головы без задержки. `tcFovPanelAnchor` пересчитывает локальную позу панели по
   `distance` (0.5 м) и `pitchDown` (32°): кнопки всегда в нижней части поля зрения, лицом к
   пользователю. `distance` измеряется от глаз до центра панели по оси взгляда.
+- **Центрирование при надевании**: `tcHeadsetRecenter` на XR Origin. Presence определяется
+  `PXR_Plugin.Sensor.UPxr_GetPSensorState()` (Android, опрос 0.2 с); резервные триггеры —
+  возврат фокуса и выход из паузы, в редакторе — клавиша `R`. Поворот выполняется через
+  `XROrigin.RotateAroundCameraUsingOriginUp` вокруг головы, цель — `VideoScreen` (если ссылка
+  не задана — мировой `+Z`), поэтому экран оказывается перед пользователем, а позиция головы
+  не меняется.
 - **Контроллеры**: XRI `XR Interaction Manager` присутствует, но текущая логика кнопок завязана
   на физические коллайдеры и трекинг рук, а не на XRI-интеракторы.
 
@@ -239,6 +255,7 @@ tcVirtualButton.Press() → tcScenarioUI.ButtonPressed(choice)
 | Добавить тип узла | Расширить `ScenarioNodeKind`, обработку в `ScenarioManager.EnterNode`, валидацию в `tcScenarioHolder` |
 | Поменять форму экрана видео | Меш `VideoScreen` + материал; сам кадр — `VideoRenderTexture` (учитывать SBS-раскладку в шейдере) |
 | Поменять место/наклон панели кнопок | `tcFovPanelAnchor` на `VirtualButtonPanel`: `distance` (м от глаз), `pitchDown` (градусы ниже оси взгляда) |
+| Поменять цель/поведение центрирования | `tcHeadsetRecenter` на XR Origin: `centerTarget`, `recenterOnStart`, `recenterOnResume`, `presencePollInterval`, `settleDelay`, `minRecenterInterval`; выключить компонент — отключить центрирование |
 | Настроить параметры PICO (частота, foveation, MRC) | `Assets/XR/Settings/PXR_Settings.asset`, `Assets/Resources/PICOProjectSetting.asset`, компонент `PXR_Manager` в сцене |
 | Добавить сцену | Build Settings: новая сцена + переход через `SceneManager` (сейчас сцена одна) |
 
@@ -257,3 +274,6 @@ tcVirtualButton.Press() → tcScenarioUI.ButtonPressed(choice)
   при переименовании объектов сцены ссылки нужно переназначать.
 - **PICO SDK подключён абсолютным путём** (`file:G:/Unity Projects/PICO Unity SDK`) — проект
   привязан к этой машине/раскладке диска.
+- **Центрирование — в пространстве приложения**: XR Origin поворачивается вокруг головы.
+  Нативные `PXR_Enterprise.Recenter` (только enterprise-устройства) и `UPxr_ResetSensor`
+  (символа нет в `libPxrPlatform.so` 3.4.0) не используются — см. `problems-backlog.md` #16.

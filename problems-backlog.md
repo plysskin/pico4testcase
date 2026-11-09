@@ -28,6 +28,7 @@
 | 13 | Две камеры `Main Camera` в сцене | P2 | открыта |
 | 14 | Нет сохранения прогресса | P2 | отложена |
 | 15 | `versionCode` всегда 1 | P2 | открыта |
+| 16 | PICO SDK 3.4.0: нет символов recenter/presence в `libPxrPlatform.so` | P2 | отложена |
 
 ---
 
@@ -186,3 +187,21 @@
 - **Где:** `ProjectSettings/ProjectSettings.asset` — `AndroidBundleVersionCode: 1`.
 - **Риск:** обновление поверх установленной сборки в сторе/через менеджер требует роста versionCode.
 - **Что сделать:** поднимать `versionCode` на каждый релизный билд (или автоматизировать в CI).
+
+## 16. PICO SDK 3.4.0: нет символов recenter/presence в `libPxrPlatform.so`
+
+- **Приоритет:** P2 · **Статус:** отложена · **Обнаружено:** 09.11.2026
+- **Где:** `G:\Unity Projects\PICO Unity SDK\Runtime\Android\PxrPlatform.aar` →
+  `jni/arm64-v8a/libPxrPlatform.so`.
+- **Симптом:** в native-библиотеке есть `Pxr_GetPSensorState`, но отсутствуют
+  `Pxr_ResetSensor` и `NativeConfig_GetUserPresence`, хотя C#-обёртки объявлены:
+  `PXR_Plugin.Sensor.UPxr_ResetSensor` и `PXR_Utility.IsUserPresent`. Вызовы этих методов
+  на устройстве ожидаемо дают `EntryPointNotFoundException`. `PXR_Enterprise.Recenter()`
+  доступен только на enterprise-устройствах (PICO 4 Enterprise и т.п.), поэтому для
+  consumer-устройства не подходит.
+- **Обход:** presence — `PXR_Plugin.Sensor.UPxr_GetPSensorState()` (символ присутствует);
+  recenter — поворот XR Origin вокруг головы через
+  `XROrigin.RotateAroundCameraUsingOriginUp(-yaw)` в `tcHeadsetRecenter`; резервные
+  триггеры — возврат фокуса/выход из паузы.
+- **Что сделать:** при обновлении PICO SDK проверить наличие символов и при появлении
+  публичного yaw-recenter API перейти на него; до этого не вызывать отсутствующие обёртки.
