@@ -78,7 +78,7 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 | `Canvas` / `Visual Elements` | World-space UI: тексты TMP, кнопки, экран финала |
 | `VirtualButtonPanel` | Дочерний объект `Main Camera`: контейнер кнопок A/B/Restart, привязанный к полю зрения (`tcFovPanelAnchor`: 0.5 м, 32° вниз) |
 | `VideoScreen` | Quad с `SBSVideoMaterial`, отображает `VideoRenderTexture` |
-| `tcScenarioManager` | `ScenarioManager` + `tcScenarioUI` — оркестратор сценария и UI |
+| `tcScenarioManager` | `ScenarioManager` + `tcScenarioUI` + `tcScenarioLogger` — оркестратор сценария, UI и журнал прохождений |
 | `tcScenarioHolder` | `tcScenarioHolder` — загрузка и валидация `scenario.json` |
 | `tcVideoController` | `tcVideoController` + `VideoPlayer` (output → `VideoRenderTexture`) |
 | `tcPanoramaController` | `tcPanoramaController` — подмена skybox-панорамы |
@@ -106,6 +106,7 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 | `tcFovPanelAnchor` | Ставит панель кнопок в нижнюю часть поля зрения: 0.5 м от глаз, 32° ниже оси взгляда, лицом к пользователю |
 | `tcHeadsetRecenter` | Определяет надевание шлема (proximity sensor / возврат из паузы) и поворачивает XR Origin вокруг головы на `-yaw`, чтобы центр `VideoScreen` оказался перед пользователем |
 | `tcHandControler` | Каждый кадр: кончик пальца из `PXR_Hand` → `Physics.OverlapSphere` → ближайшая `tcVirtualButton` → `Press()` |
+| `tcScenarioLogger` | Журнал прохождений в CSV: одна строка на старт/рестарт сценария, выборы по порядку в той же строке |
 | `ScenarioNode` (ScriptableObject) | Альтернативная, **не используемая в рантайме** модель узла (осталась от ранней версии) |
 | `MouseButtonTester`, `VideoPlayerTest` | Отладочные утилиты (мышь в редакторе, принудительный Play) |
 | `HandButtonTouch` | Пустой файл-заглушка |
@@ -116,25 +117,29 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 ScenarioManager.Start()
    ├─ подписка на tcVideoController.PlaybackFinished
    ├─ tcScenarioHolder.LoadScenario()            // JSON → Dictionary<id, node>
+   ├─ tcScenarioLogger.SetNodeTitles(...)        // id финала → текст для журнала
    ├─ подписка tcScenarioUI.ChoiceA / ChoiceB
    └─ RestartScenario()
-         └─ EnterNode(startNodeId)
-               ├─ currentNode = node
-               ├─ isVideoFinished = false
-               ├─ VideoController.PlayVideo(node.videoId)     // если тип Video
-               └─ PanoramaController.SetPanorama(node.panoramaId)
+          ├─ tcScenarioLogger.BeginSession()     // новая строка журнала
+          └─ EnterNode(startNodeId)
+                ├─ currentNode = node
+                ├─ isVideoFinished = false
+                ├─ VideoController.PlayVideo(node.videoId)     // если тип Video
+                └─ PanoramaController.SetPanorama(node.panoramaId)
 
 VideoPlayer.loopPointReached
    └─ tcVideoController.PlaybackFinished → ScenarioManager.HandleVideoFinished()
-         └─ isVideoFinished = true  → tcScenarioUI показывает кнопки A/B
+          └─ isVideoFinished = true  → tcScenarioUI показывает кнопки A/B
 
 tcVirtualButton.Press() → tcScenarioUI.ButtonPressed(choice)
    └─ ScenarioManager.ChooseA()/ChooseB()
-         ├─ блокировка, пока видео не закончилось (!isVideoFinished)
-         ├─ проверка существования узла nextA/nextB
-         └─ EnterNode(nextNodeId)  → следующее видео или финал
+          ├─ блокировка, пока видео не закончилось (!isVideoFinished)
+          ├─ проверка существования узла nextA/nextB
+          ├─ tcScenarioLogger.LogChoice()        // только принятый выбор
+          └─ EnterNode(nextNodeId)  → следующее видео или финал
 
-Для узла Ending: показывается endingText, кнопки A/B скрыты, доступен Restart.
+Для узла Ending: показывается endingText, кнопки A/B скрыты, доступен Restart,
+tcScenarioLogger.LogEnding() закрывает строку журнала.
 ```
 
 При надевании шлема `tcHeadsetRecenter` срабатывает по presence/resume (или по клавише `R`
@@ -179,6 +184,44 @@ tcVirtualButton.Press() → tcScenarioUI.ButtonPressed(choice)
 
 `panoramaId` и `videoId` — **имена ассетов** в `Resources` без расширения
 (`Resources.Load` не принимает путь с папками/расширением).
+
+### 5.4 Журнал прохождений (CSV)
+
+`tcScenarioLogger` (компонент на `tcScenarioManager`) пишет прохождения сценария в CSV —
+одна строка файла на одно прохождение.
+
+- **Строка = старт сценария.** Новая строка создаётся в `RestartScenario()`, то есть и при
+  первом старте сцены, и при рестарте после финала.
+- **Выборы — по порядку в той же строке.** Пишется только принятый выбор: нажатие до
+  окончания видео и переход в несуществующий узел отбрасываются. Формат ячейки —
+  `A (start -> episode_2): Пойти налево` (кнопка, узел-источник, узел-переход, подпись из
+  `choiceAText`/`choiceBText`). Узел хранится вместе с выбором, чтобы журнал оставался
+  читаемым при правке подписей в JSON.
+- **Конец прохождения.** При входе в `Ending`-узел пишутся итоговый финал
+  (`ending_2: Вы достигли финала 2` — id и текст, который увидел пользователь) и время
+  окончания. Если приложение закрыли до финала, время окончания дописывается в
+  `OnApplicationQuit()`.
+
+Файл: `Application.persistentDataPath/session_log.csv` (имя и разделитель — поля компонента;
+относительный путь считается от `persistentDataPath`). Точный путь пишется в лог при старте.
+
+| Колонка | Содержимое |
+|---|---|
+| `session` | номер прохождения (продолжается после перезапуска приложения) |
+| `start_time` | время старта: `yyyy-MM-dd HH:mm:ss` |
+| `finish_time` | время окончания (пусто, пока прохождение не закончено) |
+| `path` | весь путь: `A (...) > B (...)` |
+| `ending` | итоговый финал: id и текст |
+| `1_time`, `1_choice`, `2_time`, … | время и значение каждого выбора по порядку |
+
+Колонки выборов добавляются по мере роста самого длинного прохождения в файле. Файл
+перезаписывается целиком на каждом шаге (не дозапись), поэтому существует ровно в одном
+месте и не зависит от того, сколько строк успели появиться. Если файл с таким именем уже
+есть, но не имеет обязательных колонок (`session`, `start_time`, `finish_time`, `path`,
+`ending`), запись отключается с ошибкой в лог — чужой файл не перезаписывается.
+
+Снять журнал с шлема: `adb pull /sdcard/Android/data/com.ailab.pico4test/files/session_log.csv`
+(точный путь — из строки `Журнал прохождений: ...` в `adb logcat`).
 
 ---
 
@@ -252,6 +295,7 @@ tcVirtualButton.Press() → tcScenarioUI.ButtonPressed(choice)
 | Добавить эпизод | Новый узел в `scenario.json` + видео/панорама в `Resources` с теми же именами, что в `videoId`/`panoramaId` |
 | Поменять ветвление | Поля `nextA`/`nextB` в JSON (валидация проверит существование узлов) |
 | Поменять текст финала | `endingText` соответствующего `Ending`-узла |
+| Поменять имя/разделитель файла журнала | `tcScenarioLogger` на `tcScenarioManager`: `fileName`, `fieldSeparator` (по умолчанию `session_log.csv` и «,») |
 | Добавить тип узла | Расширить `ScenarioNodeKind`, обработку в `ScenarioManager.EnterNode`, валидацию в `tcScenarioHolder` |
 | Поменять форму экрана видео | Меш `VideoScreen` + материал; сам кадр — `VideoRenderTexture` (учитывать SBS-раскладку в шейдере) |
 | Поменять место/наклон панели кнопок | `tcFovPanelAnchor` на `VirtualButtonPanel`: `distance` (м от глаз), `pitchDown` (градусы ниже оси взгляда) |
@@ -268,6 +312,8 @@ tcVirtualButton.Press() → tcScenarioUI.ButtonPressed(choice)
   при росте контента логичный шаг — Addressables/StreamingAssets.
 - **Один сценарий на приложение**: `scenario.json` фиксированного имени, один `startNodeId`.
 - **Состояние не сохраняется**: рестарт перезапускает сценарий с начала, прогресс не персистится.
+  Исключение — журнал прохождений (5.4): он дописывается в `persistentDataPath` и не влияет на
+  течение сценария.
 - **UI полностью управляется состоянием**: `tcScenarioUI.RefreshUI()` вызывается каждый кадр,
   поэтому добавление новых элементов должно следовать той же схеме (вывод из `CurrentNode`).
 - **Связи между компонентами — через инспектор** (`[SerializeField]`), без сервис-локатора и DI;
