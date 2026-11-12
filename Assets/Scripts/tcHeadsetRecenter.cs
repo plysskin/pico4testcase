@@ -40,13 +40,19 @@ public class tcHeadsetRecenter : MonoBehaviour
     [Tooltip("Минимальный интервал между центрированиями, с.")]
     [SerializeField] private float minRecenterInterval = 0.75f;
 
+    private const float ResumeGapThreshold = 2f;
+
     private float lastRecenterTime = float.NegativeInfinity;
+    private float lastUpdateRealtime;
     private Coroutine pendingRecenter;
 
 #if UNITY_ANDROID && !UNITY_EDITOR
     private bool wasPresent;
     private bool presenceReadFailed;
     private float nextPresencePollTime;
+    private bool presenceEventPending;
+    private bool presenceEventValue;
+    private bool focusEventPending;
 #endif
 
     private void Awake()
@@ -76,10 +82,47 @@ public class tcHeadsetRecenter : MonoBehaviour
             RequestRecenter("старт");
     }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+    private void OnEnable()
+    {
+        PXR_Plugin.System.UserPresenceChangedAction += HandleUserPresenceChanged;
+        PXR_Plugin.System.FocusStateAcquired += HandlePxrFocusAcquired;
+        PXR_Plugin.System.SessionStateChanged += HandleSessionStateChanged;
+    }
+
+    private void HandleUserPresenceChanged(bool present)
+    {
+        // Колбэк может прийти не в главном потоке — только запоминаем состояние.
+        presenceEventValue = present;
+        presenceEventPending = true;
+    }
+
+    private void HandlePxrFocusAcquired()
+    {
+        focusEventPending = true;
+    }
+
+    private void HandleSessionStateChanged(XrSessionState state)
+    {
+        if (state == XrSessionState.Focused)
+            focusEventPending = true;
+    }
+#endif
+
     private void Update()
     {
         if (!enabled)
             return;
+
+        float now = Time.realtimeSinceStartup;
+        if (lastUpdateRealtime > 0f && now - lastUpdateRealtime >= ResumeGapThreshold)
+        {
+            InvalidatePresence();
+            if (recenterOnResume)
+                RequestRecenter("возврат после паузы");
+        }
+
+        lastUpdateRealtime = now;
 
 #if UNITY_EDITOR
         if (Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame)
@@ -87,19 +130,32 @@ public class tcHeadsetRecenter : MonoBehaviour
 #endif
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+        ProcessPxrEvents();
         PollPresence();
 #endif
     }
 
     private void OnApplicationFocus(bool hasFocus)
     {
-        if (hasFocus && enabled && recenterOnResume)
+        if (!hasFocus)
+        {
+            InvalidatePresence();
+            return;
+        }
+
+        if (enabled && recenterOnResume)
             RequestRecenter("возврат фокуса");
     }
 
     private void OnApplicationPause(bool isPaused)
     {
-        if (!isPaused && enabled && recenterOnResume)
+        if (isPaused)
+        {
+            InvalidatePresence();
+            return;
+        }
+
+        if (enabled && recenterOnResume)
             RequestRecenter("выход из паузы");
     }
 
@@ -112,6 +168,12 @@ public class tcHeadsetRecenter : MonoBehaviour
 
     private void OnDisable()
     {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        PXR_Plugin.System.UserPresenceChangedAction -= HandleUserPresenceChanged;
+        PXR_Plugin.System.FocusStateAcquired -= HandlePxrFocusAcquired;
+        PXR_Plugin.System.SessionStateChanged -= HandleSessionStateChanged;
+#endif
+
         if (pendingRecenter == null)
             return;
 
@@ -119,7 +181,38 @@ public class tcHeadsetRecenter : MonoBehaviour
         pendingRecenter = null;
     }
 
+    private void InvalidatePresence()
+    {
 #if UNITY_ANDROID && !UNITY_EDITOR
+        // После паузы/потери фокуса считаем состояние неизвестным: первый же
+        // опрос с present == true даст событие «надели шлем».
+        wasPresent = false;
+#endif
+    }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+    private void ProcessPxrEvents()
+    {
+        if (presenceEventPending)
+        {
+            presenceEventPending = false;
+            wasPresent = presenceEventValue;
+            Debug.Log($"[tcHeadsetRecenter] presence={presenceEventValue} (event)", this);
+
+            if (presenceEventValue)
+                RequestRecenter("presence event");
+        }
+
+        if (focusEventPending)
+        {
+            focusEventPending = false;
+            wasPresent = false;
+
+            if (recenterOnResume)
+                RequestRecenter("PXR focus");
+        }
+    }
+
     private bool ReadPresence()
     {
         if (presenceReadFailed)
@@ -148,6 +241,9 @@ public class tcHeadsetRecenter : MonoBehaviour
         nextPresencePollTime = Time.unscaledTime + Mathf.Max(0.05f, presencePollInterval);
 
         bool present = ReadPresence();
+
+        if (present != wasPresent)
+            Debug.Log($"[tcHeadsetRecenter] presence={present} (poll)", this);
 
         if (present && !wasPresent)
             RequestRecenter("надевание шлема");
