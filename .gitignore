@@ -235,3 +235,7 @@ x86/
 
 # Built Visual Studio Code Extensions
 *.vsix
+
+# Журнал прохождений сценария (tcScenarioLogger): в сборке пишется в
+# persistentDataPath, но если fileName указать относительным путём — окажется здесь
+session_log*.csv

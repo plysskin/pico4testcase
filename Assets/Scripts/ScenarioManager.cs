@@ -12,6 +12,7 @@ public class ScenarioManager : MonoBehaviour
     [SerializeField] private tcVideoController VideoController;
     [SerializeField] private tcHandControler HandController;
     [SerializeField] private tcScenarioUI UIController;
+    [SerializeField] private tcScenarioLogger Logger;
 
     private ScenarioNodeData currentNode;
     private bool isTransitioning;
@@ -42,6 +43,11 @@ public class ScenarioManager : MonoBehaviour
 
         if (!ScenarioHolder.LoadScenario())
             return;
+
+        // Журналу нужны тексты финалов: в колонку ending пишется то,
+        // что пользователь увидел на экране.
+        if (Logger != null)
+            Logger.SetNodeTitles(ScenarioHolder.Nodes);
         
         if (HandController == null)
         {
@@ -66,6 +72,11 @@ public class ScenarioManager : MonoBehaviour
         if (ScenarioHolder == null || !ScenarioHolder.IsLoaded)
             return;
 
+        // Старт первой сцены и рестарт после финала — начало нового
+        // прохождения, а значит и новой строки в журнале.
+        if (Logger != null)
+            Logger.BeginSession();
+
         isTransitioning = false;
         EnterNode(ScenarioHolder.StartNodeId);
     }
@@ -73,16 +84,16 @@ public class ScenarioManager : MonoBehaviour
     public void ChooseA()
     {
         if (currentNode != null)
-            Choose(currentNode.nextA);
+            Choose(currentNode.nextA, "A", currentNode.choiceAText);
     }
 
     public void ChooseB()
     {
         if (currentNode != null)
-            Choose(currentNode.nextB);
+            Choose(currentNode.nextB, "B", currentNode.choiceBText);
     }
 
-    private void Choose(string nextNodeId)
+    private void Choose(string nextNodeId, string choice, string choiceText)
     {
         if (currentNode != null &&
             currentNode.NodeKind == ScenarioNodeKind.Video &&
@@ -104,6 +115,11 @@ public class ScenarioManager : MonoBehaviour
             Debug.LogError($"Не найден узел перехода: {nextNodeId}", this);
             return;
         }
+
+        // Журналируем только принятый выбор: «дождитесь окончания видео»
+        // и несуществующий узел сюда не доходят.
+        if (Logger != null)
+            Logger.LogChoice(choice, choiceText, currentNode.id, nextNodeId);
 
         isTransitioning = true;
         EnterNode(nextNodeId);
@@ -144,7 +160,14 @@ public class ScenarioManager : MonoBehaviour
 
 
         if (currentNode.NodeKind == ScenarioNodeKind.Ending)
+        {
+            // Прохождение закончено: в журнал уходят итоговый финал
+            // и время окончания.
+            if (Logger != null)
+                Logger.LogEnding(currentNode.id);
+
             Debug.Log(currentNode.endingText, this);
+        }
     }
 
     private void HandleVideoFinished()

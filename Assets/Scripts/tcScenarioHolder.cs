@@ -15,6 +15,13 @@ public class tcScenarioHolder : MonoBehaviour
 
     public int NodeCount => nodes != null ? nodes.Count : 0;
 
+    // Узлы в порядке JSON — для тех, кому нужны данные всех узлов
+    // (например, журналу прохождений нужны тексты финалов).
+    public IReadOnlyList<ScenarioNodeData> Nodes =>
+        config != null && config.nodes != null
+            ? config.nodes
+            : System.Array.Empty<ScenarioNodeData>();
+
     public bool IsLoaded => nodes != null;
 
     public bool LoadScenario()
