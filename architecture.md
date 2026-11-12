@@ -148,6 +148,12 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
 поворачивает XR Origin вокруг головы на эту разницу. Позиция головы, текущий узел и
 воспроизведение не меняются.
 
+Триггеры повторного центрирования не взаимоисключающие: событие
+`PXR_Plugin.System.UserPresenceChangedAction`, опрос `UPxr_GetPSensorState()`,
+`FocusStateAcquired`/`SessionStateChanged.Focused`, возврат из паузы/фокуса и разрыв
+`Time.realtimeSinceStartup` больше 2 с. После паузы или потери фокуса состояние presence
+сбрасывается, поэтому первое же `true` после возврата считается надеванием.
+
 `tcScenarioUI.Update()` каждый кадр вызывает `RefreshUI()` — видимость кнопок и текста
 выводится из состояния `ScenarioManager` (`CurrentNode`, `isVideoFinished`), а не хранится в UI.
 
@@ -259,9 +265,11 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
   движение головы без задержки. `tcFovPanelAnchor` пересчитывает локальную позу панели по
   `distance` (0.5 м) и `pitchDown` (32°): кнопки всегда в нижней части поля зрения, лицом к
   пользователю. `distance` измеряется от глаз до центра панели по оси взгляда.
-- **Центрирование при надевании**: `tcHeadsetRecenter` на XR Origin. Presence определяется
-  `PXR_Plugin.Sensor.UPxr_GetPSensorState()` (Android, опрос 0.2 с); резервные триггеры —
-  возврат фокуса и выход из паузы, в редакторе — клавиша `R`. Поворот выполняется через
+- **Центрирование при надевании**: `tcHeadsetRecenter` на XR Origin. Presence приходит
+  событием `PXR_Plugin.System.UserPresenceChangedAction` и опросом
+  `PXR_Plugin.Sensor.UPxr_GetPSensorState()` (Android, 0.2 с); дополнительные триггеры —
+  `FocusStateAcquired`/`SessionStateChanged.Focused`, возврат фокуса/паузы и разрыв
+  `realtimeSinceStartup` больше 2 с, в редакторе — клавиша `R`. Поворот выполняется через
   `XROrigin.RotateAroundCameraUsingOriginUp` вокруг головы, цель — `VideoScreen` (если ссылка
   не задана — мировой `+Z`), поэтому экран оказывается перед пользователем, а позиция головы
   не меняется.
