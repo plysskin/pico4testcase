@@ -4,6 +4,8 @@ using UnityEngine;
 #if UNITY_ANDROID && !UNITY_EDITOR
 using System;
 using Unity.XR.PXR;
+using Unity.XR.PXR.Input;
+using UnityEngine.InputSystem;
 #endif
 #if UNITY_EDITOR
 using UnityEngine.InputSystem;
@@ -47,7 +49,9 @@ public class tcHeadsetRecenter : MonoBehaviour
     private Coroutine pendingRecenter;
 
 #if UNITY_ANDROID && !UNITY_EDITOR
-    private bool wasPresent;
+    private bool psensorWasPresent;
+    private bool inputWasPresent;
+    private PXR_HMD hmdDevice;
     private bool presenceReadFailed;
     private float nextPresencePollTime;
     private bool presenceEventPending;
@@ -75,7 +79,11 @@ public class tcHeadsetRecenter : MonoBehaviour
             return;
 
 #if UNITY_ANDROID && !UNITY_EDITOR
-        wasPresent = ReadPresence();
+        psensorWasPresent = ReadPSensor();
+        inputWasPresent = ReadInputPresence();
+        Debug.Log(
+            $"[tcHeadsetRecenter] старт: psensor={psensorWasPresent}, input={inputWasPresent}",
+            this);
 #endif
 
         if (recenterOnStart)
@@ -186,7 +194,8 @@ public class tcHeadsetRecenter : MonoBehaviour
 #if UNITY_ANDROID && !UNITY_EDITOR
         // После паузы/потери фокуса считаем состояние неизвестным: первый же
         // опрос с present == true даст событие «надели шлем».
-        wasPresent = false;
+        psensorWasPresent = false;
+        inputWasPresent = false;
 #endif
     }
 
@@ -196,7 +205,8 @@ public class tcHeadsetRecenter : MonoBehaviour
         if (presenceEventPending)
         {
             presenceEventPending = false;
-            wasPresent = presenceEventValue;
+            psensorWasPresent = presenceEventValue;
+            inputWasPresent = presenceEventValue;
             Debug.Log($"[tcHeadsetRecenter] presence={presenceEventValue} (event)", this);
 
             if (presenceEventValue)
@@ -206,14 +216,14 @@ public class tcHeadsetRecenter : MonoBehaviour
         if (focusEventPending)
         {
             focusEventPending = false;
-            wasPresent = false;
+            InvalidatePresence();
 
             if (recenterOnResume)
                 RequestRecenter("PXR focus");
         }
     }
 
-    private bool ReadPresence()
+    private bool ReadPSensor()
     {
         if (presenceReadFailed)
             return false;
@@ -233,22 +243,51 @@ public class tcHeadsetRecenter : MonoBehaviour
         }
     }
 
+    private bool ReadInputPresence()
+    {
+        if (hmdDevice == null || !hmdDevice.added)
+        {
+            hmdDevice = null;
+            foreach (var device in InputSystem.devices)
+            {
+                if (device is PXR_HMD hmd)
+                {
+                    hmdDevice = hmd;
+                    break;
+                }
+            }
+        }
+
+        if (hmdDevice == null || hmdDevice.userPresence == null)
+            return false;
+
+        return hmdDevice.userPresence.isPressed;
+    }
+
     private void PollPresence()
     {
-        if (presenceReadFailed || Time.unscaledTime < nextPresencePollTime)
+        if (Time.unscaledTime < nextPresencePollTime)
             return;
 
         nextPresencePollTime = Time.unscaledTime + Mathf.Max(0.05f, presencePollInterval);
 
-        bool present = ReadPresence();
+        bool psensorPresent = ReadPSensor();
+        bool inputPresent = ReadInputPresence();
 
-        if (present != wasPresent)
-            Debug.Log($"[tcHeadsetRecenter] presence={present} (poll)", this);
+        if (psensorPresent != psensorWasPresent)
+            Debug.Log($"[tcHeadsetRecenter] psensor={psensorPresent} (poll)", this);
 
-        if (present && !wasPresent)
+        if (inputPresent != inputWasPresent)
+            Debug.Log($"[tcHeadsetRecenter] input={inputPresent} (poll)", this);
+
+        bool psensorRose = psensorPresent && !psensorWasPresent;
+        bool inputRose = inputPresent && !inputWasPresent;
+
+        if (psensorRose || inputRose)
             RequestRecenter("надевание шлема");
 
-        wasPresent = present;
+        psensorWasPresent = psensorPresent;
+        inputWasPresent = inputPresent;
     }
 #endif
 
@@ -288,6 +327,9 @@ public class tcHeadsetRecenter : MonoBehaviour
         bool hasForward = forward.sqrMagnitude >= 1e-4f;
 
         float deltaYaw;
+
+        Transform originTransform = xrOrigin.transform;
+        float rigYawBefore = originTransform.eulerAngles.y;
 
         if (centerTarget != null)
         {
@@ -329,6 +371,9 @@ public class tcHeadsetRecenter : MonoBehaviour
         }
 
         lastRecenterTime = Time.unscaledTime;
-        Debug.Log($"[tcHeadsetRecenter] центрирование ({reason}): delta={deltaYaw:F1}°", this);
+        Debug.Log(
+            $"[tcHeadsetRecenter] центрирование ({reason}): delta={deltaYaw:F1}°, " +
+            $"rigYaw {rigYawBefore:F1}->{originTransform.eulerAngles.y:F1}",
+            this);
     }
 }
