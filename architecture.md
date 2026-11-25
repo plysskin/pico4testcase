@@ -46,11 +46,12 @@ Assets/
 ├─ Scenes/
 │  ├─ SampleScene 1.unity      ← рабочая сцена (входит в сборку)
 │  └─ SampleScene.unity        ← шаблонная сцена URP/XRI, в сборку не входит
-├─ Scripts/                    ← вся игровая логика (14 файлов)
-├─ Resources/                  ← контент, загружаемый по имени в рантайме
-│  ├─ scenario.json            ← граф сценария
-│  ├─ video_1..3.wmv           ← SBS-видео (источники)
-│  ├─ panorama_*.exr           ← панорамы окружения
+├─ Scripts/                    ← вся игровая логика (17 файлов)
+├─ Resources/                  ← исходники контента и настройки PICO SDK; в рантайме
+│  │                             контент читается из persistent storage (см. 5.5)
+│  ├─ scenario.json            ← эталонная копия графа сценария
+│  ├─ video_1..3.wmv           ← исходники SBS-видео (WMV на Android не играет)
+│  ├─ panorama_*.exr           ← исходники панорам (EXR на Android не грузится)
 │  └─ PXR_*.asset              ← настройки PICO SDK
 ├─ Materials/                  ← материалы кнопок, skybox, SBS-видео
 ├─ Shaders/                    ← PanoramaUnlit.shader, SBSVideo.shader
@@ -98,9 +99,11 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 | Скрипт | Ответственность |
 |---|---|
 | `ScenarioManager` | Единая точка входа игрового цикла: старт, переходы между узлами, реакция на выбор игрока, реакция на конец видео |
-| `tcScenarioHolder` | `Resources.Load<TextAsset>("scenario")` → `JsonUtility.FromJson<ScenarioConfig>` → словарь узлов + валидация |
-| `tcVideoController` | `Resources.Load<VideoClip>(id)` → `VideoPlayer.clip` → `Play()`; событие `PlaybackFinished` |
-| `tcPanoramaController` | `Resources.Load<Texture>(id)` → `_MainTex` runtime-копии skybox-материала → `RenderSettings.skybox` |
+| `ContentStorage` | Пути и поиск файлов контента в `Application.persistentDataPath`: имя из JSON → полный путь, `file://`-URL для `VideoPlayer` |
+| `tcScenarioHolder` | `scenario.json` из persistent storage → `JsonUtility.FromJson<ScenarioConfig>` → словарь узлов + валидация |
+| `tcVideoController` | Поиск видеофайла по `videoId` → `VideoPlayer.url` (`file://...`) → `Play()`; событие `PlaybackFinished` |
+| `tcPanoramaController` | Поиск PNG/JPG по `panoramaId` → `Texture2D.LoadImage` → `_MainTex` runtime-копии skybox-материала → `RenderSettings.skybox` |
+| `tcContentErrorView` | World-space сообщение «файл {полный путь} не найден» перед камерой; создаётся автоматически, если не задано в сцене |
 | `tcScenarioUI` | Показ/скрытие кнопок и текста финала, подписка на кнопки, отладочные клавиши 1–4 |
 | `tcVirtualButton` | «Нажатие» кнопки: коллайдер + `Press()` → `tcScenarioUI.ButtonPressed(choice)` |
 | `tcFovPanelAnchor` | Ставит панель кнопок в нижнюю часть поля зрения: 0.5 м от глаз, 32° ниже оси взгляда, лицом к пользователю |
@@ -117,6 +120,7 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 ScenarioManager.Start()
    ├─ подписка на tcVideoController.PlaybackFinished
    ├─ tcScenarioHolder.LoadScenario()            // JSON → Dictionary<id, node>
+   │     └─ файла нет → tcContentErrorView «файл {путь} не найден», выход
    ├─ tcScenarioLogger.SetNodeTitles(...)        // id финала → текст для журнала
    ├─ подписка tcScenarioUI.ChoiceA / ChoiceB
    └─ RestartScenario()
@@ -124,8 +128,10 @@ ScenarioManager.Start()
           └─ EnterNode(startNodeId)
                 ├─ currentNode = node
                 ├─ isVideoFinished = false
-                ├─ VideoController.PlayVideo(node.videoId)     // если тип Video
-                └─ PanoramaController.SetPanorama(node.panoramaId)
+                ├─ PanoramaController.SetPanorama(node.panoramaId)
+                │     └─ файла нет → tcContentErrorView «файл {путь} не найден»
+                └─ VideoController.PlayVideo(node.videoId)     // только для типа Video
+                      └─ файла нет → tcContentErrorView «файл {путь} не найден»
 
 VideoPlayer.loopPointReached
    └─ tcVideoController.PlaybackFinished → ScenarioManager.HandleVideoFinished()
@@ -141,6 +147,12 @@ tcVirtualButton.Press() → tcScenarioUI.ButtonPressed(choice)
 Для узла Ending: показывается endingText, кнопки A/B скрыты, доступен Restart,
 tcScenarioLogger.LogEnding() закрывает строку журнала.
 ```
+
+Если файл контента не найден, `ScenarioManager` показывает сообщение через
+`tcContentErrorView` и продолжает работу: отсутствие панорамы не мешает видео,
+а отсутствие видео просто не запускает воспроизведение (кнопки A/B не появятся).
+Сообщение перекрывает несколько ошибок сразу (до 4 строк) и сбрасывается при
+входе в следующий узел и при рестарте.
 
 При надевании шлема `tcHeadsetRecenter` срабатывает по presence/resume (или по клавише `R`
 в редакторе) и вызывает `Recenter()`: вычисляется разница между текущим yaw камеры и yaw
@@ -159,7 +171,8 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
 
 ### 5.3 Модель данных сценария
 
-`Assets/Resources/scenario.json` → классы `ScenarioConfig` / `ScenarioNodeData` (`ScenarioJsonData.cs`).
+`scenario.json` (эталонная копия — `Assets/Resources/scenario.json`) → классы
+`ScenarioConfig` / `ScenarioNodeData` (`ScenarioJsonData.cs`).
 `JsonUtility` требует плоской структуры — переходы заданы строковыми id, а не ссылками.
 
 ```json
@@ -188,8 +201,10 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
 - `type` приводится к `ScenarioNodeKind` (`Video` / `Ending`);
 - для каждого `Video`-узла существуют узлы `nextA` и `nextB`.
 
-`panoramaId` и `videoId` — **имена ассетов** в `Resources` без расширения
-(`Resources.Load` не принимает путь с папками/расширением).
+`panoramaId` и `videoId` — **имена файлов** в persistent storage без расширения
+(см. 5.5). Файл ищется по имени среди поддерживаемых расширений: видео —
+`.mp4`, `.m4v`, `.webm`, `.mkv`, `.mov`; панорамы — `.png`, `.jpg`, `.jpeg`.
+Если в JSON указать имя с расширением (например `video_1.mp4`), ищется ровно оно.
 
 ### 5.4 Журнал прохождений (CSV)
 
@@ -229,6 +244,67 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
 Снять журнал с шлема: `adb pull /sdcard/Android/data/com.ailab.pico4test/files/session_log.csv`
 (точный путь — из строки `Журнал прохождений: ...` в `adb logcat`).
 
+### 5.5 Контент в persistent storage
+
+`scenario.json`, видео и панорамы читаются не из `Resources`, а из persistent storage
+приложения (`Application.persistentDataPath`). Поэтому контент меняется через `adb push`
+без пересборки APK.
+
+| Платформа | Корень контента |
+|---|---|
+| PICO / Android | `/sdcard/Android/data/<package>/files` (в текущей сборке `<package>` = `com.ailab.pico4test`) |
+| Редактор Windows | `%USERPROFILE%\AppData\LocalLow\<company>\<product>` — `DefaultCompany\Test Case PICO 4 empty (U3D)` |
+
+Файлы в корне:
+
+- `scenario.json` — граф сценария (имя — поле `jsonFileName` в `tcScenarioHolder`,
+  расширение `.json` добавляется автоматически);
+- `<videoId>.<mp4|m4v|webm|mkv|mov>` — видео;
+- `<panoramaId>.<png|jpg|jpeg>` — панорамы (equirect, соотношение 2:1).
+
+`videoId`/`panoramaId` в JSON — имена файлов **без расширения**; список поддерживаемых
+расширений задан в `ContentStorage.VideoExtensions` / `ContentStorage.PanoramaExtensions`,
+регистр расширения не важен. Можно указать имя и с расширением — тогда ищется ровно оно.
+
+Ограничения форматов:
+
+- **Панорамы — только PNG/JPG.** `Texture2D.LoadImage` умеет EXR только на PC/Mac/Linux,
+  на Android (PICO) EXR не поддерживается. Исходные `panorama_*.exr` из `Resources`
+  перед выкладкой перекодируются в PNG (например, 4096×2048), HDR при этом тонально
+  сжимается в SDR. Подходит любой EXR-конвертер; в этом проекте панорамы сконвертированы
+  скриптом Unity (`Texture2D.LoadImage` → ACES-тонмаппинг → `EncodeToPNG`), потому что
+  часть EXR (PIZ-блоки) не читается ffmpeg (`decode_block() failed`). Пример для
+  «обычного» EXR:
+  ```bash
+  ffmpeg -i panorama_1.exr -vf "zscale=t=linear:npl=100,format=gbrpf32le,tonemap=tonemap=hable:desat=0,zscale=tin=linear:pin=bt709:min=0:t=iec61966-2-1:p=bt709:m=0:r=full,format=rgb24" panorama_1.png
+  ```
+- **Видео — только контейнеры, которые воспроизводит Android.** WMV/AVI через MediaCodec
+  не играют (problems-backlog.md #1) — их нужно перекодировать в H.264/AAC MP4,
+  сохранив side-by-side раскладку.
+
+Выкладка на шлем:
+
+```bash
+PKG=com.ailab.pico4test
+adb push scenario.json        /sdcard/Android/data/$PKG/files/
+adb push video_sbs_test_1.mp4 /sdcard/Android/data/$PKG/files/
+adb push panorama_1.png       /sdcard/Android/data/$PKG/files/
+adb shell ls -l /sdcard/Android/data/$PKG/files
+```
+
+Если файл не найден, `ScenarioManager` показывает перед камерой надпись
+`файл {полный путь} не найден` (world-space Canvas виден обоим глазам) и дублирует её
+в `adb logcat` через `Debug.LogError`. Показывается ожидаемый путь:
+`<persistentDataPath>/<id><расширение по умолчанию>` — для видео `.mp4`, для панорамы `.png`.
+Несколько ошибок (например, нет и видео, и панорамы) выводятся списком до 4 строк;
+сообщение сбрасывается при входе в следующий узел и при рестарте. Текст рисуется
+legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial в редакторе), потому что
+у статического TMP-шрифта проекта нет кириллицы (problems-backlog.md #4).
+
+Сцена менять не нужно: `ContentStorage` и `tcContentErrorView` работают из кода.
+Поле `ContentErrorView` в `ScenarioManager` можно заполнить вручную, если нужен свой
+экземпляр с другими размерами/положением.
+
 ---
 
 ## 6. Рендеринг
@@ -236,11 +312,13 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
 - **Пайплайн**: URP. В `QualitySettings` единственный уровень `Mobile`, он указывает на
   `Assets/Settings/Mobile_RPAsset.asset`; `GraphicsSettings` по умолчанию ссылается на `PC_RPAsset`,
   но на Android действует уровень качества.
-- **Окружение**: панорама `panorama_*.exr` (equirect, EXR) подставляется в `_MainTex`
-  материала `Assets/Materials/Panorama skyBox.mat` (Skybox/Panoramic) и назначается в
-  `RenderSettings.skybox` в рантайме. Материал клонируется (`new Material(template)`),
-  чтобы не менять ассет.
-- **Видео**: `VideoPlayer` (source = `VideoClip`) рендерит в `Assets/RenderTexture/VideoRenderTexture.renderTexture`
+- **Окружение**: панорама (`panoramaId` → PNG/JPG в persistent storage) читается
+  `File.ReadAllBytes` + `Texture2D.LoadImage` и подставляется в `_MainTex`
+  материала `Assets/Materials/Panorama skyBox.mat` (Skybox/Panoramic), который
+  назначается в `RenderSettings.skybox`. Материал клонируется (`new Material(template)`),
+  чтобы не менять ассет; прошлая рантайм-текстура уничтожается при смене панорамы.
+- **Видео**: `VideoPlayer` (source = `Url`, `file://...`) рендерит в
+  `Assets/RenderTexture/VideoRenderTexture.renderTexture`
   (3840×1080 — SBS-кадр, по 1920×1080 на глаз). RenderTexture натянута на quad `VideoScreen`
   через `Assets/Materials/SBSVideoMaterial.mat`.
 - **Стерео**: `Assets/Shaders/SBSVideo.shader` в вершинном/фрагментном проходе использует
@@ -300,9 +378,10 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
 
 | Задача | Что менять |
 |---|---|
-| Добавить эпизод | Новый узел в `scenario.json` + видео/панорама в `Resources` с теми же именами, что в `videoId`/`panoramaId` |
+| Добавить эпизод | Новый узел в `scenario.json` + видео/панорама в persistent storage с теми же именами, что в `videoId`/`panoramaId` (5.5) |
 | Поменять ветвление | Поля `nextA`/`nextB` в JSON (валидация проверит существование узлов) |
 | Поменять текст финала | `endingText` соответствующего `Ending`-узла |
+| Поменять место/размер сообщения об ошибке | `tcContentErrorView` на `tcScenarioManager`: `distance` (м от глаз), `width`/`height` (м), `verticalOffset` (м, отрицательное — ниже оси взгляда) |
 | Поменять имя/разделитель файла журнала | `tcScenarioLogger` на `tcScenarioManager`: `fileName`, `fieldSeparator` (по умолчанию `session_log.csv` и «,») |
 | Добавить тип узла | Расширить `ScenarioNodeKind`, обработку в `ScenarioManager.EnterNode`, валидацию в `tcScenarioHolder` |
 | Поменять форму экрана видео | Меш `VideoScreen` + материал; сам кадр — `VideoRenderTexture` (учитывать SBS-раскладку в шейдере) |
@@ -315,9 +394,12 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
 
 ## 10. Соглашения и архитектурные ограничения
 
-- **Контент только из `Resources`**: и видео, и панорамы, и JSON грузятся по строковому id.
-  Это удобно для тестового проекта, но исключает адресную загрузку и увеличивает стартовый билд;
-  при росте контента логичный шаг — Addressables/StreamingAssets.
+- **Контент — в persistent storage**: `scenario.json`, видео и панорамы читаются из
+  `Application.persistentDataPath` по строковому id (5.5), поэтому контент меняется
+  без пересборки APK. Файлы в `Assets/Resources` — только исходники и эталонный JSON;
+  рантайм их не читает, и после переноса контента их можно удалить (это уменьшит APK).
+- **Форматы контента ограничены платформой**: панорамы — PNG/JPG (EXR на Android не
+  грузится), видео — контейнеры MediaCodec (MP4/H.264), WMV/AVI не поддерживаются.
 - **Один сценарий на приложение**: `scenario.json` фиксированного имени, один `startNodeId`.
 - **Состояние не сохраняется**: рестарт перезапускает сценарий с начала, прогресс не персистится.
   Исключение — журнал прохождений (5.4): он дописывается в `persistentDataPath` и не влияет на

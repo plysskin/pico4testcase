@@ -2,7 +2,6 @@
 
 
 using UnityEngine;
-using static UnityEngine.XR.OpenXR.Features.Interactions.HTCViveControllerProfile;
 
 public class ScenarioManager : MonoBehaviour
 {
@@ -13,6 +12,7 @@ public class ScenarioManager : MonoBehaviour
     [SerializeField] private tcHandControler HandController;
     [SerializeField] private tcScenarioUI UIController;
     [SerializeField] private tcScenarioLogger Logger;
+    [SerializeField] private tcContentErrorView ContentErrorView;
 
     private ScenarioNodeData currentNode;
     private bool isTransitioning;
@@ -24,7 +24,13 @@ public class ScenarioManager : MonoBehaviour
 
     private void Awake()
     {
-        Debug.LogError("### TEST BUILD 1024: ScenarioManager Awake ### (No error)");
+        // Сообщение «файл ... не найден» должно появляться без ручной настройки
+        // сцены: если компонент не задан, создаём его на этом же объекте.
+        if (ContentErrorView == null)
+            ContentErrorView = GetComponent<tcContentErrorView>();
+
+        if (ContentErrorView == null)
+            ContentErrorView = gameObject.AddComponent<tcContentErrorView>();
     }
 
 
@@ -42,7 +48,10 @@ public class ScenarioManager : MonoBehaviour
             VideoController.PlaybackFinished += HandleVideoFinished;
 
         if (!ScenarioHolder.LoadScenario())
+        {
+            ShowFileNotFound(ScenarioHolder.LastErrorPath);
             return;
+        }
 
         // Журналу нужны тексты финалов: в колонку ending пишется то,
         // что пользователь увидел на экране.
@@ -71,6 +80,9 @@ public class ScenarioManager : MonoBehaviour
     {
         if (ScenarioHolder == null || !ScenarioHolder.IsLoaded)
             return;
+
+        if (ContentErrorView != null)
+            ContentErrorView.Clear();
 
         // Старт первой сцены и рестарт после финала — начало нового
         // прохождения, а значит и новой строки в журнале.
@@ -142,6 +154,9 @@ public class ScenarioManager : MonoBehaviour
         isTransitioning = false;
         isVideoFinished = false;
 
+        if (ContentErrorView != null)
+            ContentErrorView.Clear();
+
         Debug.Log(
            $"Текущий узел: {currentNode.id}, тип: {currentNode.type}",
            this
@@ -150,14 +165,25 @@ public class ScenarioManager : MonoBehaviour
         Debug.Log($"Вы достигли нода {nodeId}");
         Debug.Log($"Choice is yours: {node.choiceAText} or {node.choiceBText}");
 
-        if (currentNode.NodeKind == ScenarioNodeKind.Video)
+        // Панорама меняется в узле любого типа. Видео — только в Video:
+        // у Ending videoId пустой, и вызывать PlayVideo для него нельзя.
+        if (PanoramaController != null &&
+            !PanoramaController.SetPanorama(currentNode.panoramaId))
         {
-                VideoController.PlayVideo(currentNode.videoId);
+            ShowFileNotFound(PanoramaController.LastErrorPath);
         }
 
-            PanoramaController.SetPanorama(currentNode.panoramaId);
-            VideoController.PlayVideo(currentNode.videoId);
-
+        if (currentNode.NodeKind == ScenarioNodeKind.Video)
+        {
+            if (VideoController == null ||
+                !VideoController.PlayVideo(currentNode.videoId))
+            {
+                ShowFileNotFound(
+                    VideoController != null
+                        ? VideoController.LastErrorPath
+                        : null);
+            }
+        }
 
         if (currentNode.NodeKind == ScenarioNodeKind.Ending)
         {
@@ -176,6 +202,12 @@ public class ScenarioManager : MonoBehaviour
         Debug.Log("Видео завершено. Выбор A/B разрешён.", this);
     }
 
+    private void ShowFileNotFound(string fullPath)
+    {
+        if (ContentErrorView == null || string.IsNullOrEmpty(fullPath))
+            return;
 
+        ContentErrorView.ShowFileNotFound(fullPath);
+    }
 }
 
