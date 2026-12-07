@@ -31,6 +31,12 @@ public class ScenarioManager : MonoBehaviour
 
         if (ContentErrorView == null)
             ContentErrorView = gameObject.AddComponent<tcContentErrorView>();
+
+        // Сброс жестом «шлем снят + смотрит вверх» должен работать без правки
+        // сцены: если компонента нет, добавляем его здесь. В сцене его можно
+        // добавить заранее, чтобы менять пороги в инспекторе.
+        if (GetComponent<tcScenarioRestartGesture>() == null)
+            gameObject.AddComponent<tcScenarioRestartGesture>();
     }
 
 

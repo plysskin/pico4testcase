@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
@@ -168,7 +167,7 @@ public class tcContentErrorView : MonoBehaviour
         textRect.offsetMax = new Vector2(-60f, -40f);
 
         label = textObject.GetComponent<Text>();
-        label.font = CreateFont();
+        label.font = tcSystemFont.Get();
         label.fontSize = 56;
         label.fontStyle = FontStyle.Normal;
         label.alignment = TextAnchor.MiddleCenter;
@@ -180,35 +179,6 @@ public class tcContentErrorView : MonoBehaviour
 
         canvasObject.SetActive(false);
         return true;
-    }
-
-    /// <summary>
-    /// Шрифт с кириллицей: системный (Roboto на PICO, Arial в редакторе),
-    /// при неудаче — встроенный шрифт Unity.
-    /// </summary>
-    private static Font CreateFont()
-    {
-        try
-        {
-            Font font = Font.CreateDynamicFontFromOSFont(
-                new[] { "Roboto", "Arial", "Noto Sans", "Liberation Sans", "Droid Sans" },
-                48);
-
-            if (font != null)
-                return font;
-        }
-        catch (Exception exception)
-        {
-            Debug.LogWarning(
-                $"Не удалось создать системный шрифт: {exception.Message}");
-        }
-
-        Font builtin = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-
-        if (builtin == null)
-            builtin = Resources.GetBuiltinResource<Font>("Arial.ttf");
-
-        return builtin;
     }
 
     private void OnDestroy()
