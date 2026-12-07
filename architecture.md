@@ -17,6 +17,10 @@
 При каждом надевании шлема приложение автоматически центрируется: XR Origin поворачивается
 вокруг головы так, чтобы экран видео оказался перед пользователем.
 
+Если шлем снят, а его взгляд направлен вверх (в зенит, ±10°), это считается жестом сброса:
+сценарий перезапускается при следующем надевании, и новый зритель видит первое видео с начала.
+На время перезапуска перед глазами чёрная заглушка «Загрузка...».
+
 ---
 
 ## 2. Стек
@@ -46,15 +50,12 @@ Assets/
 ├─ Scenes/
 │  ├─ SampleScene 1.unity      ← рабочая сцена (входит в сборку)
 │  └─ SampleScene.unity        ← шаблонная сцена URP/XRI, в сборку не входит
-├─ Scripts/                    ← вся игровая логика (17 файлов)
-├─ Resources/                  ← исходники контента и настройки PICO SDK; в рантайме
-│  │                             контент читается из persistent storage (см. 5.5)
-│  ├─ scenario.json            ← эталонная копия графа сценария
-│  ├─ video_1..3.wmv           ← исходники SBS-видео (WMV на Android не играет)
-│  ├─ panorama_*.exr           ← исходники панорам (EXR на Android не грузится)
-│  └─ PXR_*.asset              ← настройки PICO SDK
+├─ Scripts/                    ← вся игровая логика (20 файлов)
+├─ Resources/                  ← только настройки PICO SDK (PXR_*.asset): исходники
+│                                 контента удалены, контент — в persistent storage (5.5)
 ├─ Materials/                  ← материалы кнопок, skybox, SBS-видео
-├─ Shaders/                    ← PanoramaUnlit.shader, SBSVideo.shader
+├─ Fonts/Inter/                ← Inter Regular (OFL) для экрана финала + лицензия
+├─ Shaders/                    ← PanoramaUnlit.shader, SBSVideo.shader, ButtonHalo.shader
 ├─ RenderTexture/              ← VideoRenderTexture (3840×1080)
 ├─ Settings/                   ← URP-ассеты (Mobile/PC), volume profile, Build Profile «PICO 4»
 ├─ XR/                         ← загрузчики и настройки XR (PXR_Loader, OpenXR)
@@ -77,14 +78,15 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 | `XR Interaction Manager` | Менеджер XRI (рейкасты/интеракторы) |
 | `EventSystem` | Обработка UI-событий uGUI |
 | `Canvas` / `Visual Elements` | World-space UI: тексты TMP, кнопки, экран финала |
+| `Canvas` | Screen Space - Overlay: легаси-кнопки A/B и `Ending Text`. Текст финала при старте переезжает в отдельный World Space-канвас `EndingOverlay` под `Main Camera` (см. 5.2); в стерео Overlay виден только одному глазу |
 | `VirtualButtonPanel` | Дочерний объект `Main Camera`: контейнер кнопок A/B/Restart, привязанный к полю зрения (`tcFovPanelAnchor`: 0.5 м, 32° вниз) |
 | `VideoScreen` | Quad с `SBSVideoMaterial`, отображает `VideoRenderTexture` |
-| `tcScenarioManager` | `ScenarioManager` + `tcScenarioUI` + `tcScenarioLogger` — оркестратор сценария, UI и журнал прохождений |
+| `tcScenarioManager` | `ScenarioManager` + `tcScenarioUI` + `tcScenarioLogger` (+ `tcScenarioRestartGesture` и `tcLoadingScreen`, добавляются в рантайме) — оркестратор сценария, UI и журнал прохождений |
 | `tcScenarioHolder` | `tcScenarioHolder` — загрузка и валидация `scenario.json` |
 | `tcVideoController` | `tcVideoController` + `VideoPlayer` (output → `VideoRenderTexture`) |
 | `tcPanoramaController` | `tcPanoramaController` — подмена skybox-панорамы |
 | `tcHandInputController` | `tcHandControler` — определение касания кнопок пальцем |
-| `VirtualButtonA` / `VirtualButtonB` / `VirtualButtonRestart` | Коллайдеры + `tcVirtualButton` (A / B / Restart) |
+| `VirtualButtonA` / `VirtualButtonB` / `VirtualButtonRestart` | Коллайдеры + `tcVirtualButton` (A / B / Restart); у A/B — подпись из `choiceAText`/`choiceBText` |
 | `Cube`, `Directional Light`, `Global Volume` | Статичное демо-окружение и пост-обработка |
 
 Сцена активна в Build Settings как единственная запись — см. `ProjectSettings/EditorBuildSettings.asset`.
@@ -104,10 +106,13 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 | `tcVideoController` | Поиск видеофайла по `videoId` → `VideoPlayer.url` (`file://...`) → `Play()`; событие `PlaybackFinished` |
 | `tcPanoramaController` | Поиск PNG/JPG по `panoramaId` → `Texture2D.LoadImage` → `_MainTex` runtime-копии skybox-материала → `RenderSettings.skybox` |
 | `tcContentErrorView` | World-space сообщение «файл {полный путь} не найден» перед камерой; создаётся автоматически, если не задано в сцене |
-| `tcScenarioUI` | Показ/скрытие кнопок и текста финала, подписка на кнопки, отладочные клавиши 1–4 |
-| `tcVirtualButton` | «Нажатие» кнопки: коллайдер + `Press()` → `tcScenarioUI.ButtonPressed(choice)` |
+| `tcScenarioUI` | Показ/скрытие кнопок и текста финала, подписи A/B из JSON, подписка на кнопки, отладочные клавиши 1–4 |
+| `tcVirtualButton` | «Нажатие» кнопки: коллайдер + `Press()` → `tcScenarioUI.ButtonPressed(choice)`; хранит 3D-надпись `ChoiceLabel` и ореол `Halo`, который разгорается тем сильнее, чем ближе рука (см. 5.2) |
 | `tcFovPanelAnchor` | Ставит панель кнопок в нижнюю часть поля зрения: 0.5 м от глаз, 32° ниже оси взгляда, лицом к пользователю |
 | `tcHeadsetRecenter` | Определяет надевание шлема (proximity sensor / возврат из паузы) и поворачивает XR Origin вокруг головы на `-yaw`, чтобы центр `VideoScreen` оказался перед пользователем |
+| `tcScenarioRestartGesture` | Распознаёт жест «шлем снят + взгляд в зенит ±10°» и перезапускает сценарий при следующем надевании |
+| `tcLoadingScreen` | Чёрная заглушка «Загрузка...» перед глазами на время перезапуска (world-space Canvas у камеры, legacy Text) |
+| `tcSystemFont` (static) | Системный шрифт с кириллицей для legacy uGUI Text; общий для `tcContentErrorView` и `tcLoadingScreen` |
 | `tcHandControler` | Каждый кадр: кончик пальца из `PXR_Hand` → `Physics.OverlapSphere` → ближайшая `tcVirtualButton` → `Press()` |
 | `tcScenarioLogger` | Журнал прохождений в CSV: одна строка на старт/рестарт сценария, выборы по порядку в той же строке |
 | `ScenarioNode` (ScriptableObject) | Альтернативная, **не используемая в рантайме** модель узла (осталась от ранней версии) |
@@ -166,13 +171,85 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
 `Time.realtimeSinceStartup` больше 2 с. После паузы или потери фокуса состояние presence
 сбрасывается, поэтому первое же `true` после возврата считается надеванием.
 
+**Сброс жестом «шлем снят + смотрит вверх».** `tcScenarioRestartGesture` (компонент на
+`tcScenarioManager`, добавляется в рантайме, если его нет в сцене) опрашивает presence тем же
+способом, что и центрирование, и пока шлем снят, считает возвышение взгляда камеры
+(`asin(forward.y)`): 0° — горизонт, +90° — зенит. Если взгляд попадает в `upPitch` ±
+`pitchTolerance` (по умолчанию 90° ± 10°; возвышение не бывает больше 90°, поэтому на
+практике это 80–90°) и держится так непрерывно `poseHoldSeconds` (0.4 с), жест считается
+распознанным — случайное движение шлема в руках сброс не вызывает.
+
+Рестарт откладывается до следующего надевания: сценарий начинается с первого узла через
+`restartDelay` (0.2 с) после того, как presence снова стал `true`, — за это время успевает
+отработать центрирование. Иначе первое видео играло бы без зрителя и могло закончиться до
+того, как шлем наденут. Пока шлем не надет, жест остаётся взведённым (повторять его не нужно);
+после рестарта взвод снимается. Если шлем сняли снова в течение задержки, рестарт не
+выполняется и ждёт следующего надевания. Жест требует, чтобы трекинг работал при снятом
+шлеме: если приложение на паузе, поза не измеряется.
+
+С момента надевания и до старта нового узла перед глазами чёрная заглушка «Загрузка...» —
+`tcLoadingScreen` (мир-канвас на 0.35 м от глаз, ближе панели кнопок, поэтому перекрывает и её;
+сортировка 200 — выше экрана финала и сообщений об ошибке). Заглушка скрывается не раньше
+`minVisibleSeconds` (0.6 с), чтобы при быстром рестарте не мигнуть одним кадром и прикрыть
+чёрный кадр, пока `VideoPlayer` готовит первый ролик. Если рестарт отменился (шлем сняли
+в течение задержки) или компонент выключили, заглушка прячется сразу.
+
+В редакторе снятие/надевание имитируется клавишей `U`: нажмите `U` (шлем «снят»), поднимите
+камеру вверх и подождите 0.4 с, затем нажмите `U` ещё раз — сценарий перезапустится.
+
 `tcScenarioUI.Update()` каждый кадр вызывает `RefreshUI()` — видимость кнопок и текста
 выводится из состояния `ScenarioManager` (`CurrentNode`, `isVideoFinished`), а не хранится в UI.
 
+При входе в узел `Ending` `tcScenarioUI` показывает текст финала на отдельном
+World Space-канвасе `EndingOverlay` — дочернем объекте `Main Camera`: 0.5 м от глаз,
+на 10° ниже оси взгляда, шириной 0.55 м (высота 0.18 м, шрифт 28 px при 1 px = 1 мм).
+Канвас создаётся в `Start()` один раз и живёт всё время; видимость текста управляется
+через `SetActive`. Шрифт экрана — **Inter Regular** (OFL, `Assets/Fonts/Inter/Inter-Regular.otf`):
+в `Start()` из OTF создаётся динамический TMP-шрифт (`TMP_FontAsset.CreateFontAsset`),
+поэтому кириллица рисуется, хотя у статического `LiberationSans SDF` её в атласе нет.
+Ссылка на шрифт — поле `endingFont`. Причина world-space: `Canvas` в сцене —
+**Screen Space - Overlay**, а такой канвас при стерео-рендеринге рисуется только в один
+глаз (отсюда «надпись видна в одном глазу»), а World Space-канвас виден обоим.
+Кнопка рестарта (`VirtualButtonRestart`) остаётся в `VirtualButtonPanel` и **не**
+переносится в `EndingOverlay`: это обычная мировая кнопка с коллайдером, её поза
+и масштаб задаются панелью. Ссылка на камеру — поле `endingView` компонента
+`tcScenarioUI` (если пусто — берётся `Camera.main`).
+
+**Надписи на кнопках A/B** берутся из текущего узла `scenario.json`
+(`choiceAText` / `choiceBText`) и обновляются в `tcScenarioUI.RefreshUI()` при каждом
+переходе. `tcVirtualButton.SetLabel()` при первом непустом тексте создаёт дочерний объект
+`ChoiceLabel` с 3D-`TextMeshPro`: он стоит на 1 мм впереди лицевой грани кнопки,
+развёрнут на 180° (лицевая сторона 3D-текста — −Z, а кнопка смотрит на пользователя
+по +Z) и компенсирует неравномерный масштаб кнопки (0.1×0.0625×0.02), поэтому буквы
+не растягиваются. Шрифт — тот же динамический Inter, что и у экрана финала, поэтому
+кириллица в подписях работает без отдельного атласа. Текст автоматически уменьшается
+(`enableAutoSizing`, ≈5–14 мм) и переносится по словам, если не помещается в ширину
+кнопки; пустая строка скрывает надпись. На экране финала подписи скрываются вместе
+с кнопками A/B. Кнопка рестарта надписи не имеет: в `scenario.json` для неё нет текста.
+
+**Ореол по близости руки.** У каждой кнопки (`VirtualButtonA` / `VirtualButtonB` /
+`VirtualButtonRestart`) в рантайме появляется дочерний объект `Halo` — квад с аддитивным
+материалом `Custom/ButtonHalo` (`Assets/Shaders/ButtonHalo.shader`). Раз в кадр
+`tcVirtualButton.Update()` меряет расстояние от суставов руки (`PXR_Hand.handJoints`:
+ладонь и кончики большого и указательного пальцев) до **поверхности** коллайдера кнопки
+(`Collider.ClosestPoint`) и переводит его в яркость: на `glowStartDistance` (0.35 м) ореол
+ещё не горит, на `glowFullDistance` (0.08 м) — максимум. Кривая — `SmoothStep`,
+сглаживание — `1 − exp(−glowSmoothing·dt)`, поэтому отклик не зависит от FPS и не дёргается
+вместе с шумом трекинга. В максимуме ореол добавляет цвет вокруг кнопки
+(`glowMaxAlpha` = 0.85, размер `glowHaloScale` = 1.6 от кнопки) и слегка высветляет саму
+кнопку (`glowFaceTint` = 0.35). Цвет берётся из материала кнопки (A — красный, B — синий,
+Restart — зелёный, флаг `glowTintFromButton`) и подмешивается к белому.
+
+Кнопки ищут руку сами (`FindObjectsByType<PXR_Hand>` раз в секунду, выключенные руки
+пропускаются), поэтому ореол работает без ссылок в инспекторе и независимо от
+`tcHandControler`; отладочная «рука» клавиш `1`–`4` — тот же объект `PXR_Hand`, так что
+ореол виден и в редакторе. На нуле квад выключается (`MeshRenderer.enabled`) — лишнего
+прозрачного прохода нет. Пост-обработка для ореола не нужна: Bloom в
+`DefaultVolumeProfile` выключен (интенсивность 0), свечение рисуется одним квадом.
+
 ### 5.3 Модель данных сценария
 
-`scenario.json` (эталонная копия — `Assets/Resources/scenario.json`) → классы
-`ScenarioConfig` / `ScenarioNodeData` (`ScenarioJsonData.cs`).
+`scenario.json` → классы `ScenarioConfig` / `ScenarioNodeData` (`ScenarioJsonData.cs`).
 `JsonUtility` требует плоской структуры — переходы заданы строковыми id, а не ссылками.
 
 ```json
@@ -269,11 +346,11 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
 Ограничения форматов:
 
 - **Панорамы — только PNG/JPG.** `Texture2D.LoadImage` умеет EXR только на PC/Mac/Linux,
-  на Android (PICO) EXR не поддерживается. Исходные `panorama_*.exr` из `Resources`
-  перед выкладкой перекодируются в PNG (например, 4096×2048), HDR при этом тонально
-  сжимается в SDR. Подходит любой EXR-конвертер; в этом проекте панорамы сконвертированы
-  скриптом Unity (`Texture2D.LoadImage` → ACES-тонмаппинг → `EncodeToPNG`), потому что
-  часть EXR (PIZ-блоки) не читается ffmpeg (`decode_block() failed`). Пример для
+  на Android (PICO) EXR не поддерживается. Исходные `panorama_*.exr` (раньше лежали в
+  `Resources`) перед выкладкой перекодируются в PNG (например, 4096×2048), HDR при этом
+  тонально сжимается в SDR. Подходит любой EXR-конвертер; в этом проекте панорамы
+  сконвертированы скриптом Unity (`Texture2D.LoadImage` → ACES-тонмаппинг → `EncodeToPNG`),
+  потому что часть EXR (PIZ-блоки) не читается ffmpeg (`decode_block() failed`). Пример для
   «обычного» EXR:
   ```bash
   ffmpeg -i panorama_1.exr -vf "zscale=t=linear:npl=100,format=gbrpf32le,tonemap=tonemap=hable:desat=0,zscale=tin=linear:pin=bt709:min=0:t=iec61966-2-1:p=bt709:m=0:r=full,format=rgb24" panorama_1.png
@@ -298,8 +375,9 @@ adb shell ls -l /sdcard/Android/data/$PKG/files
 `<persistentDataPath>/<id><расширение по умолчанию>` — для видео `.mp4`, для панорамы `.png`.
 Несколько ошибок (например, нет и видео, и панорамы) выводятся списком до 4 строк;
 сообщение сбрасывается при входе в следующий узел и при рестарте. Текст рисуется
-legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial в редакторе), потому что
-у статического TMP-шрифта проекта нет кириллицы (problems-backlog.md #4).
+legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial в редакторе): так проще
+не зависеть от атласа TMP. Для экрана финала кириллический шрифт Inter подключён
+отдельно (см. 5.2).
 
 Сцена менять не нужно: `ContentStorage` и `tcContentErrorView` работают из кода.
 Поле `ContentErrorView` в `ScenarioManager` можно заполнить вручную, если нужен свой
@@ -325,6 +403,11 @@ legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial �
   `unity_StereoEyeIndex`: левый глаз берёт `uv.x * 0.5`, правый — `uv.x * 0.5 + 0.5`.
   Поэтому источник видео должен быть side-by-side, а не моно.
 - **Пост-обработка**: `Global Volume` + `DefaultVolumeProfile`.
+- **Ореол кнопок**: `Custom/ButtonHalo` — один прозрачный аддитивный квад на кнопку
+  (`Blend SrcAlpha One`, `ZWrite Off`, `Queue Transparent`), радиальный спад считается по UV,
+  без текстуры. Шейдер написан по образцу `SBSVideo.shader` (те же stereo-макросы), поэтому
+  в Multiview ореол виден обоим глазам. На материалах сцены он не лежит и ищется по имени
+  (`Shader.Find`), поэтому добавлен в Project Settings → Graphics → Always Included Shaders.
 
 ---
 
@@ -333,7 +416,8 @@ legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial �
 - **Руки**: PICO Building Blocks (`[Building Block] PICO Hand Tracking ...`) создают `PXR_Hand`
   для левой и правой руки. `tcHandControler` читает `handJoints[(int)HandJoint.JointIndexTip]`,
   делает `Physics.OverlapSphere(fingertip, touchRadius = 0.04f)` и вызывает `Press()` у найденной
-  `tcVirtualButton` (поиск через `GetComponentInParent`).
+  `tcVirtualButton` (поиск через `GetComponentInParent`). Ореол кнопок читает те же
+  `PXR_Hand` напрямую, независимо от `tcHandControler` (см. 5.2).
 - **Мышь (редактор/отладка)**: `tcVirtualButton.OnMouseDown()` и `MouseButtonTester` (луч из камеры).
 - **Клавиатура (редактор)**: `tcScenarioUI.KeyboardDebugUpdate()` — клавиши `1`–`4` двигают
   `rightHand` к кнопкам A / B / Restart и обратно в исходную точку (быстрая проверка без шлема).
@@ -351,6 +435,12 @@ legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial �
   `XROrigin.RotateAroundCameraUsingOriginUp` вокруг головы, цель — `VideoScreen` (если ссылка
   не задана — мировой `+Z`), поэтому экран оказывается перед пользователем, а позиция головы
   не меняется.
+- **Сброс жестом**: `tcScenarioRestartGesture` на `tcScenarioManager` (если компонента нет,
+  `ScenarioManager.Awake` добавляет его сам). Presence — те же источники, что у центрирования
+  (`UPxr_GetPSensorState` / `UserPresenceChangedAction`, при недоступном сенсоре —
+  `PXR_HMD.userPresence`); поза — возвышение оси взгляда камеры. Шлем снят + взгляд в зенит
+  ±10° дольше 0.4 с → рестарт при следующем надевании (см. 5.2). В редакторе наличие шлема
+  имитирует клавиша `U`.
 - **Контроллеры**: XRI `XR Interaction Manager` присутствует, но текущая логика кнопок завязана
   на физические коллайдеры и трекинг рук, а не на XRI-интеракторы.
 
@@ -381,12 +471,18 @@ legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial �
 | Добавить эпизод | Новый узел в `scenario.json` + видео/панорама в persistent storage с теми же именами, что в `videoId`/`panoramaId` (5.5) |
 | Поменять ветвление | Поля `nextA`/`nextB` в JSON (валидация проверит существование узлов) |
 | Поменять текст финала | `endingText` соответствующего `Ending`-узла |
+| Поменять надписи на кнопках A/B | `choiceAText`/`choiceBText` соответствующего `Video`-узла в `scenario.json`; подписи обновляются при входе в узел. Размер/положение текста — константы в `tcVirtualButton` (`LabelDepth`, `LabelWidthRatio`, `LabelMaxFontSize` и т. д.) |
+| Поменять место/размер экрана финала | `tcScenarioUI` на `tcScenarioManager`: `EndingOverlayDistance` (м от глаз), `EndingOverlayPitchDown` (градусы ниже оси взгляда), `EndingOverlayWidth`/`EndingOverlayHeight` (м), `EndingOverlayFontSize` (px при 1 px = 1 мм) |
+| Поменять шрифт экрана финала | `tcScenarioUI` на `tcScenarioManager`: поле `endingFont` (OTF/TTF с кириллицей, сейчас `Assets/Fonts/Inter/Inter-Regular.otf`); из него при старте создаётся динамический TMP-шрифт |
 | Поменять место/размер сообщения об ошибке | `tcContentErrorView` на `tcScenarioManager`: `distance` (м от глаз), `width`/`height` (м), `verticalOffset` (м, отрицательное — ниже оси взгляда) |
 | Поменять имя/разделитель файла журнала | `tcScenarioLogger` на `tcScenarioManager`: `fileName`, `fieldSeparator` (по умолчанию `session_log.csv` и «,») |
+| Настроить ореол кнопок | `tcVirtualButton`: `glowEnabled`, `glowStartDistance`/`glowFullDistance` (м), `glowMaxAlpha`, `glowFaceTint`, `glowHaloScale`, `glowSmoothing`, `glowTintFromButton`, `glowColor`; крутизна спада — свойство `_Falloff` шейдера `Assets/Shaders/ButtonHalo.shader` |
 | Добавить тип узла | Расширить `ScenarioNodeKind`, обработку в `ScenarioManager.EnterNode`, валидацию в `tcScenarioHolder` |
 | Поменять форму экрана видео | Меш `VideoScreen` + материал; сам кадр — `VideoRenderTexture` (учитывать SBS-раскладку в шейдере) |
 | Поменять место/наклон панели кнопок | `tcFovPanelAnchor` на `VirtualButtonPanel`: `distance` (м от глаз), `pitchDown` (градусы ниже оси взгляда) |
 | Поменять цель/поведение центрирования | `tcHeadsetRecenter` на XR Origin: `centerTarget`, `recenterOnStart`, `recenterOnResume`, `presencePollInterval`, `settleDelay`, `minRecenterInterval`; выключить компонент — отключить центрирование |
+| Настроить сброс жестом «снят + смотрит вверх» | `tcScenarioRestartGesture` (добавьте его на `tcScenarioManager` заранее, чтобы менять поля в инспекторе; иначе создаётся в рантайме с умолчаниями): `upPitch` (90° — зенит), `pitchTolerance` (±10°), `poseHoldSeconds` (0.4 с), `restartDelay` (0.2 с), `presencePollInterval`; в редакторе клавиша `U` имитирует снятие/надевание |
+| Настроить заглушку «Загрузка...» | `tcLoadingScreen` на `tcScenarioManager` (создаётся в рантайме; можно добавить заранее): `message`, `distance` (0.35 м от глаз), `size` (1.4 м), `fontSize`, `minVisibleSeconds` (0.6 с) |
 | Настроить параметры PICO (частота, foveation, MRC) | `Assets/XR/Settings/PXR_Settings.asset`, `Assets/Resources/PICOProjectSetting.asset`, компонент `PXR_Manager` в сцене |
 | Добавить сцену | Build Settings: новая сцена + переход через `SceneManager` (сейчас сцена одна) |
 
@@ -396,8 +492,8 @@ legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial �
 
 - **Контент — в persistent storage**: `scenario.json`, видео и панорамы читаются из
   `Application.persistentDataPath` по строковому id (5.5), поэтому контент меняется
-  без пересборки APK. Файлы в `Assets/Resources` — только исходники и эталонный JSON;
-  рантайм их не читает, и после переноса контента их можно удалить (это уменьшит APK).
+  без пересборки APK. В `Assets/Resources` контента нет (исходники удалены) — только
+  настройки PICO SDK; рантайм из `Resources` контент не читает.
 - **Форматы контента ограничены платформой**: панорамы — PNG/JPG (EXR на Android не
   грузится), видео — контейнеры MediaCodec (MP4/H.264), WMV/AVI не поддерживаются.
 - **Один сценарий на приложение**: `scenario.json` фиксированного имени, один `startNodeId`.
