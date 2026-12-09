@@ -831,7 +831,7 @@ Transform:
   m_GameObject: {fileID: 874321500}
   serializedVersion: 2
   m_LocalRotation: {x: -0.0000000026685167, y: 0.99813485, z: 0.061048545, w: -0.00000004362986}
-  m_LocalPosition: {x: 0, y: -0.060934674, z: 0.49627307}
+  m_LocalPosition: {x: 0, y: -0.08530854, z: 0.69478232}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -839,7 +839,7 @@ Transform:
   - {fileID: 1793334381}
   - {fileID: 1397457677}
   m_Father: {fileID: 1375737369}
-  m_LocalEulerAnglesHint: {x: 32, y: 180, z: 0}
+  m_LocalEulerAnglesHint: {x: 7, y: 180, z: 0}
 --- !u!114 &874321502
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -853,7 +853,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   view: {fileID: 1375737369}
-  distance: 0.5
+  distance: 0.7
   pitchDown: 7
 --- !u!1 &902856512
 GameObject:
@@ -1928,7 +1928,10 @@ MonoBehaviour:
   glowFullDistance: 0.08
   glowMaxAlpha: 0.92
   glowFaceTint: 0.35
-  glowHaloScale: 5
+  glowHaloScale: 2
+  glowRingWidth: 0.55
+  glowRingWhite: 0.5
+  glowFill: 0.25
   glowSmoothing: 12
   glowTintFromButton: 1
   glowColor: {r: 1, g: 0.82, b: 0.55, a: 1}
@@ -2522,7 +2525,10 @@ MonoBehaviour:
   glowFullDistance: 0.08
   glowMaxAlpha: 0.85
   glowFaceTint: 0.35
-  glowHaloScale: 1.6
+  glowHaloScale: 2
+  glowRingWidth: 0.55
+  glowRingWhite: 0.5
+  glowFill: 0.25
   glowSmoothing: 12
   glowTintFromButton: 1
   glowColor: {r: 1, g: 0.82, b: 0.55, a: 1}
@@ -2964,7 +2970,10 @@ MonoBehaviour:
   glowFullDistance: 0.08
   glowMaxAlpha: 0.92
   glowFaceTint: 0.35
-  glowHaloScale: 5
+  glowHaloScale: 2
+  glowRingWidth: 0.55
+  glowRingWhite: 0.5
+  glowFill: 0.25
   glowSmoothing: 12
   glowTintFromButton: 0
   glowColor: {r: 0.21960786, g: 0.21960786, b: 0.21960786, a: 1}

@@ -25,6 +25,8 @@ using UnityEngine.InputSystem;
 /// Пока идёт задержка и стартует новый узел, перед глазами чёрная заглушка
 /// «Загрузка...» (<see cref="tcLoadingScreen"/>): пользователь не видит
 /// мелькание старой картинки и чёрный кадр, пока VideoPlayer готовит ролик.
+/// В момент распознавания жеста играет звук «ding» — человек, держащий шлем
+/// в руках, слышит, что сброс сработал.
 ///
 /// Компонент не требует ссылок в сцене: <see cref="ScenarioManager"/> добавляет
 /// его в рантайме, если он не настроен вручную. Поля можно поменять в инспекторе,
@@ -64,6 +66,15 @@ public class tcScenarioRestartGesture : MonoBehaviour
              "успели отработать, с.")]
     [SerializeField] private float restartDelay = 0.2f;
 
+    [Header("Звук срабатывания")]
+    [Tooltip("Звук, который играет в момент распознавания жеста (шлем ещё снят). " +
+             "Если пусто — берётся Resources/Sounds/ding.")]
+    [SerializeField] private AudioClip triggerClip;
+
+    [Range(0f, 1f)]
+    [Tooltip("Громкость звука срабатывания.")]
+    [SerializeField] private float triggerVolume = 1f;
+
 #if UNITY_EDITOR
     [Header("Отладка (только редактор)")]
     [Tooltip("Клавиша U в Play Mode имитирует снятие/надевание шлема.")]
@@ -82,6 +93,12 @@ public class tcScenarioRestartGesture : MonoBehaviour
     private float upDuration;
 
     private Coroutine pendingRestart;
+
+    // Звук играет в момент распознавания жеста, а не при рестарте: человек,
+    // держащий шлем в руках, слышит, что сброс сработал.
+    private const string TriggerClipResourcePath = "Sounds/ding";
+
+    private AudioSource audioSource;
 
 #if UNITY_ANDROID && !UNITY_EDITOR
     private float nextPresencePollTime;
@@ -127,6 +144,8 @@ public class tcScenarioRestartGesture : MonoBehaviour
         // Camera.main в сцене может оказаться не главной камерой (backlog #13).
         if (loadingScreen != null)
             loadingScreen.SetView(view);
+
+        SetupTriggerSound();
 
 #if UNITY_ANDROID && !UNITY_EDITOR
         isWorn = ReadWorn();
@@ -293,6 +312,52 @@ public class tcScenarioRestartGesture : MonoBehaviour
             loadingScreen.Hide();
     }
 
+    /// <summary>
+    /// Готовит источник звука срабатывания. Компонент создаётся в рантайме
+    /// и ссылки в сцене не имеет, поэтому клип по умолчанию грузится из
+    /// Resources (Assets/Resources/Sounds/ding.wav). Источник 2D: звук должен
+    /// быть слышен, когда шлем снят и лежит в руках.
+    /// </summary>
+    private void SetupTriggerSound()
+    {
+        audioSource = GetComponent<AudioSource>();
+
+        if (audioSource == null)
+            audioSource = gameObject.AddComponent<AudioSource>();
+
+        audioSource.playOnAwake = false;
+        audioSource.loop = false;
+        audioSource.spatialBlend = 0f;
+        audioSource.volume = triggerVolume;
+
+        if (triggerClip == null)
+            triggerClip = Resources.Load<AudioClip>(TriggerClipResourcePath);
+
+        if (triggerClip == null)
+        {
+            Debug.LogWarning(
+                $"tcScenarioRestartGesture: звук срабатывания не найден " +
+                $"(Resources/{TriggerClipResourcePath}); жест сработает без звука.",
+                this);
+            return;
+        }
+
+        // Клип импортирован с preloadAudioData = 0: грузим данные заранее,
+        // чтобы «ding» не задерживался на первом срабатывании.
+        if (triggerClip.loadState != AudioDataLoadState.Loaded)
+            triggerClip.LoadAudioData();
+    }
+
+    private void PlayTriggerSound()
+    {
+        if (audioSource == null || triggerClip == null)
+            return;
+
+        // Громкость задана на источнике (triggerVolume), здесь не дублируем её
+        // через volumeScale — иначе получилось бы произведение двух множителей.
+        audioSource.PlayOneShot(triggerClip);
+    }
+
     private void TrackUpPose()
     {
         if (!IsLookingUp())
@@ -307,6 +372,10 @@ public class tcScenarioRestartGesture : MonoBehaviour
             return;
 
         restartArmed = true;
+
+        // Звук — именно в момент срабатывания, пока шлем ещё снят: человек,
+        // держащий его в руках, слышит, что сброс сработал.
+        PlayTriggerSound();
 
         Debug.Log(
             $"[tcScenarioRestartGesture] жест распознан: шлем снят и смотрит вверх " +

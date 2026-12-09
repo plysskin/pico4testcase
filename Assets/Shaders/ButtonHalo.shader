@@ -1,9 +1,16 @@
 Shader "Custom/ButtonHalo"
 {
-    // Аддитивный ореол вокруг кнопки: мягкое радиальное свечение без текстуры
-    // (спад считается по UV квада). Яркость задаётся альфой _Color, поэтому
-    // каждому экземпляру можно выставить своё значение через MaterialPropertyBlock,
-    // не создавая отдельный материал.
+    // Ореол вокруг кнопки: аддитивная полоса, повторяющая силуэт кнопки, с мягким
+    // спадом наружу. Считается без текстуры — по UV квада в его локальных осях,
+    // поэтому полоса садится ровно на кромку кнопки (квад пропорционален кнопке,
+    // см. tcVirtualButton: _EdgeExtent = 1 / glowHaloScale).
+    //
+    // Почему полоса, а не радиальный градиент: радиальный заливает центр кнопки,
+    // где стоит надпись выбора, — белое свечение под белым текстом убивает
+    // контраст. Полоса даёт яркую кайму у кромки и оставляет центр чистым.
+    //
+    // Яркость задаётся альфой _Color, поэтому каждому экземпляру можно выставить
+    // своё значение через MaterialPropertyBlock, не создавая отдельный материал.
     //
     // Почему не пост-обработка (URP Bloom): в DefaultVolumeProfile интенсивность
     // Bloom = 0, и включать её ради кнопок — это лишний проход для всей сцены.
@@ -12,7 +19,12 @@ Shader "Custom/ButtonHalo"
     Properties
     {
         _Color ("Цвет ореола (rgb) и яркость (a)", Color) = (1, 1, 1, 0)
-        _Falloff ("Крутизна спада", Range(0.5, 8)) = 2.5
+        _EdgeExtent ("Доля квада до кромки кнопки", Range(0.1, 1)) = 0.53
+        _RingWidth ("Ширина полосы", Range(0.05, 0.9)) = 0.45
+        _RingFalloff ("Мягкость полосы", Range(0.5, 8)) = 2
+        _RingWhite ("Осветление полосы", Range(0, 1)) = 0.5
+        _Fill ("Заполнение внутри кнопки", Range(0, 1)) = 0.15
+        _FillFalloff ("Спад заполнения", Range(0.5, 8)) = 2.5
     }
 
     SubShader
@@ -46,7 +58,12 @@ Shader "Custom/ButtonHalo"
 
             CBUFFER_START(UnityPerMaterial)
             half4 _Color;
-            half _Falloff;
+            half _EdgeExtent;
+            half _RingWidth;
+            half _RingFalloff;
+            half _RingWhite;
+            half _Fill;
+            half _FillFalloff;
             CBUFFER_END
 
             // Стерео-макросы обязательны: проект рендерит в Multiview
@@ -86,14 +103,45 @@ Shader "Custom/ButtonHalo"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
-                // Радиальный спад: 1 в центре квада, 0 на его краю. Квад
-                // шире кнопки, поэтому центр перекрыт самой кнопкой, а
-                // видна только мягкая кромка — это и есть ореол.
-                float2 centered = input.uv * 2.0 - 1.0;
-                float radius = saturate(length(centered));
-                half glow = pow(saturate(1.0 - radius), _Falloff);
+                // Координаты квада в -1…1 и расстояние до прямоугольника кнопки:
+                // отрицательное внутри кнопки, 0 на её кромке, положительное снаружи.
+                float2 fromCenter = abs(input.uv * 2.0 - 1.0);
+                float2 toEdge = fromCenter - _EdgeExtent;
 
-                return half4(_Color.rgb, glow * _Color.a);
+                float outside = length(max(toEdge, 0.0));
+                float inside = min(max(toEdge.x, toEdge.y), 0.0);
+                float edgeDistance = outside + inside;
+
+                // Ширина полосы ограничена расстоянием до границы квада (и до центра):
+                // иначе квад обрезал бы ещё не погасшую полосу, и на фоне был бы
+                // виден его прямоугольник.
+                half outerLimit = max(1.0 - _EdgeExtent, 0.001);
+                half innerLimit = max(_EdgeExtent, 0.001);
+                half width = edgeDistance > 0.0
+                    ? min(_RingWidth, outerLimit)
+                    : min(_RingWidth * 0.5, innerLimit);
+
+                // Яркая полоса, привязанная к кромке: максимум ровно на силуэте.
+                half band = saturate(1.0 - abs(edgeDistance) / max(width, 0.001));
+                half ring = pow(band, _RingFalloff);
+
+                // Слабое заполнение только внутри кнопки: у кромки заметно, к центру
+                // гаснет (там надпись выбора), снаружи — ноль. Раньше заполнение
+                // считалось и снаружи, и весь квад светился ровным квадратом.
+                half inset = saturate(-edgeDistance / max(_EdgeExtent, 0.001));
+                half insideMask = saturate(1.0 - edgeDistance / 0.02);
+                half fill = _Fill * pow(1.0 - inset, _FillFalloff) * insideMask;
+
+                // Страховка: у самой границы квада свечение уходит в ноль.
+                half borderFade = saturate((1.0 - max(fromCenter.x, fromCenter.y)) / 0.12);
+
+                half alpha = saturate((ring + fill) * _Color.a * borderFade);
+
+                // Кромка подмешивает белый: на насыщенном цвете кнопки одноимённый
+                // канал уже в максимуме, и без осветления свечение читается бледным.
+                half3 rgb = lerp(_Color.rgb, half3(1.0, 1.0, 1.0), ring * _RingWhite);
+
+                return half4(rgb, alpha);
             }
 
             ENDHLSL

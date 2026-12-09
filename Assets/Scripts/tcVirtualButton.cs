@@ -37,14 +37,26 @@ public class tcVirtualButton : MonoBehaviour
 
     [Tooltip("Яркость ореола в максимуме (альфа аддитивного свечения).")]
     [Range(0f, 1f)]
-    [SerializeField] private float glowMaxAlpha = 0.85f;
+    [SerializeField] private float glowMaxAlpha = 1f;
 
     [Tooltip("Насколько в максимуме высветляется сама кнопка (сдвиг цвета к цвету ореола).")]
     [Range(0f, 1f)]
-    [SerializeField] private float glowFaceTint = 0.35f;
+    [SerializeField] private float glowFaceTint = 0.5f;
 
-    [Tooltip("Размер ореола относительно кнопки: 1 — по её границе, 1.6 — заметное свечение вокруг.")]
-    [SerializeField] private float glowHaloScale = 1.6f;
+    [Tooltip("Размер ореола относительно кнопки: 1 — по её границе, 1.9 — заметное свечение вокруг.")]
+    [SerializeField] private float glowHaloScale = 1.9f;
+
+    [Tooltip("Ширина светящейся полосы у кромки кнопки (доля радиуса ореола): меньше — узкая кайма, больше — широкое мягкое свечение.")]
+    [Range(0.05f, 0.9f)]
+    [SerializeField] private float glowRingWidth = 0.45f;
+
+    [Tooltip("Насколько полоса уходит в белый у самой кромки — так свечение читается ярче на насыщенном цвете кнопки.")]
+    [Range(0f, 1f)]
+    [SerializeField] private float glowRingWhite = 0.5f;
+
+    [Tooltip("Слабое заполнение свечением по лицевой грани; в центре кнопки оно гаснет, чтобы не забивать надпись.")]
+    [Range(0f, 1f)]
+    [SerializeField] private float glowFill = 0.15f;
 
     [Tooltip("Скорость сглаживания: чем больше, тем резче ореол повторяет движение руки.")]
     [Range(1f, 40f)]
@@ -96,6 +108,21 @@ public class tcVirtualButton : MonoBehaviour
     };
 
     private static readonly int HaloColorId = Shader.PropertyToID("_Color");
+    private static readonly int HaloRingWidthId = Shader.PropertyToID("_RingWidth");
+    private static readonly int HaloRingWhiteId = Shader.PropertyToID("_RingWhite");
+    private static readonly int HaloFillId = Shader.PropertyToID("_Fill");
+    private static readonly int HaloEdgeExtentId = Shader.PropertyToID("_EdgeExtent");
+
+    // Кнопки делят одного «владельца» ореола на кадр: горит только та, к которой
+    // рука ближе. Список ведётся по OnEnable/OnDisable — скрытые кнопки (A/B до
+    // конца видео, Restart до финала) в выборе не участвуют.
+    private static readonly List<tcVirtualButton> ActiveButtons = new List<tcVirtualButton>();
+    private static int glowFrame = -1;
+    private static tcVirtualButton glowOwner;
+
+    // Гистерезис переключения, м: владелец меняется, только если новая кнопка
+    // ближе заметно, иначе на середине между A и B ореол мигал бы каждый кадр.
+    private const float OwnerSwitchHysteresis = 0.02f;
 
     // Общий материал ореола: яркость у каждой кнопки своя, поэтому она
     // задаётся через MaterialPropertyBlock, а не отдельным материалом.
@@ -115,6 +142,11 @@ public class tcVirtualButton : MonoBehaviour
     private PXR_Hand[] hands;
     private float nextHandsRefresh;
 
+    // Расстояние до руки, посчитанное один раз на кадр: одну и ту же величину
+    // используют и выбор владельца ореола, и его яркость.
+    private float frameDistance;
+    private int frameDistanceStamp = -1;
+
     private void Awake()
     {
         buttonRenderer = GetComponent<Renderer>();
@@ -131,10 +163,21 @@ public class tcVirtualButton : MonoBehaviour
 
     private void OnEnable()
     {
+        if (!ActiveButtons.Contains(this))
+            ActiveButtons.Add(this);
+
         // Кнопки A/B включаются заново перед каждым выбором: начинаем без
         // остаточного свечения, чтобы ореол не «прыгал» из прошлого состояния.
         currentGlow = 0f;
         ApplyGlow();
+    }
+
+    private void OnDisable()
+    {
+        ActiveButtons.Remove(this);
+
+        if (glowOwner == this)
+            glowOwner = null;
     }
 
     private void Update()
@@ -152,14 +195,83 @@ public class tcVirtualButton : MonoBehaviour
 
         RefreshHands(force: false);
 
-        float distance = MeasureHandDistance();
-        float target = ComputeGlowTarget(distance);
+        // Владельца ореола на этот кадр выбирает первая обновившаяся кнопка,
+        // остальные читают готовый результат.
+        ResolveGlowOwner();
+
+        float target = glowOwner == this
+            ? ComputeGlowTarget(MeasureDistanceCached())
+            : 0f;
 
         // Сглаживание, не зависящее от FPS: 1 - exp(-k * dt).
         float blend = 1f - Mathf.Exp(-glowSmoothing * Time.deltaTime);
         currentGlow = Mathf.Lerp(currentGlow, target, blend);
 
         ApplyGlow();
+    }
+
+    /// <summary>
+    /// Раз в кадр выбирает ближайшую к руке включённую кнопку — ореол горит
+    /// только у неё. Выбор общий: кто первым обновился, тот и пересчитывает,
+    /// остальные в этом же кадре видят готового владельца.
+    /// </summary>
+    private static void ResolveGlowOwner()
+    {
+        if (Time.frameCount == glowFrame)
+            return;
+
+        glowFrame = Time.frameCount;
+
+        tcVirtualButton best = null;
+        float bestDistance = float.PositiveInfinity;
+
+        for (int i = ActiveButtons.Count - 1; i >= 0; i--)
+        {
+            tcVirtualButton button = ActiveButtons[i];
+
+            if (button == null)
+            {
+                ActiveButtons.RemoveAt(i);
+                continue;
+            }
+
+            // Кнопка с выключенным ореолом не должна «забирать» владельца у соседей.
+            if (!button.glowEnabled)
+                continue;
+
+            float distance = button.MeasureDistanceCached();
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = button;
+            }
+        }
+
+        // Прежний владелец держится, пока новая кнопка не окажется ближе заметно:
+        // на равном удалении (рука ровно между A и B) иначе было бы мигание.
+        if (glowOwner != null && glowOwner != best && ActiveButtons.Contains(glowOwner))
+        {
+            float ownerDistance = glowOwner.MeasureDistanceCached();
+
+            if (ownerDistance <= bestDistance + OwnerSwitchHysteresis)
+                best = glowOwner;
+        }
+
+        glowOwner = best;
+    }
+
+    /// <summary>
+    /// Расстояние до руки, посчитанное один раз на кадр.
+    /// </summary>
+    private float MeasureDistanceCached()
+    {
+        if (frameDistanceStamp != Time.frameCount)
+        {
+            frameDistanceStamp = Time.frameCount;
+            frameDistance = MeasureHandDistance();
+        }
+
+        return frameDistance;
     }
 
     /// <summary>
@@ -296,7 +408,7 @@ public class tcVirtualButton : MonoBehaviour
     private Color ResolveHaloColor()
     {
         Color source = glowTintFromButton ? normalColor : glowColor;
-        Color result = Color.Lerp(source, Color.white, 0.35f);
+        Color result = Color.Lerp(source, Color.white, 0.55f);
         result.a = 1f;
         return result;
     }
@@ -490,6 +602,12 @@ public class tcVirtualButton : MonoBehaviour
         color.a = alpha;
 
         haloBlock.SetColor(HaloColorId, color);
+        haloBlock.SetFloat(HaloRingWidthId, glowRingWidth);
+        haloBlock.SetFloat(HaloRingWhiteId, glowRingWhite);
+        haloBlock.SetFloat(HaloFillId, glowFill);
+        // Квад больше кнопки в glowHaloScale раз, поэтому её кромка в UV квада
+        // лежит на 1/glowHaloScale — по ней и садится светящаяся полоса.
+        haloBlock.SetFloat(HaloEdgeExtentId, 1f / Mathf.Max(glowHaloScale, 0.01f));
         haloRenderer.SetPropertyBlock(haloBlock);
     }
 }

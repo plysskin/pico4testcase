@@ -51,8 +51,8 @@ Assets/
 │  ├─ SampleScene 1.unity      ← рабочая сцена (входит в сборку)
 │  └─ SampleScene.unity        ← шаблонная сцена URP/XRI, в сборку не входит
 ├─ Scripts/                    ← вся игровая логика (20 файлов)
-├─ Resources/                  ← только настройки PICO SDK (PXR_*.asset): исходники
-│                                 контента удалены, контент — в persistent storage (5.5)
+├─ Resources/                  ← настройки PICO SDK (PXR_*.asset) и звук срабатывания
+│                                 жеста Sounds/ding.wav; контент — в persistent storage (5.5)
 ├─ Materials/                  ← материалы кнопок, skybox, SBS-видео
 ├─ Fonts/Inter/                ← Inter Regular (OFL) для экрана финала + лицензия
 ├─ Shaders/                    ← PanoramaUnlit.shader, SBSVideo.shader, ButtonHalo.shader
@@ -79,7 +79,7 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 | `EventSystem` | Обработка UI-событий uGUI |
 | `Canvas` / `Visual Elements` | World-space UI: тексты TMP, кнопки, экран финала |
 | `Canvas` | Screen Space - Overlay: легаси-кнопки A/B и `Ending Text`. Текст финала при старте переезжает в отдельный World Space-канвас `EndingOverlay` под `Main Camera` (см. 5.2); в стерео Overlay виден только одному глазу |
-| `VirtualButtonPanel` | Дочерний объект `Main Camera`: контейнер кнопок A/B/Restart, привязанный к полю зрения (`tcFovPanelAnchor`: 0.5 м, 32° вниз) |
+| `VirtualButtonPanel` | Дочерний объект `Main Camera`: контейнер кнопок A/B/Restart, привязанный к полю зрения (`tcFovPanelAnchor`: 0.7 м, 7° вниз) |
 | `VideoScreen` | Quad с `SBSVideoMaterial`, отображает `VideoRenderTexture` |
 | `tcScenarioManager` | `ScenarioManager` + `tcScenarioUI` + `tcScenarioLogger` (+ `tcScenarioRestartGesture` и `tcLoadingScreen`, добавляются в рантайме) — оркестратор сценария, UI и журнал прохождений |
 | `tcScenarioHolder` | `tcScenarioHolder` — загрузка и валидация `scenario.json` |
@@ -108,9 +108,9 @@ Library/, Temp/, Logs/          ← генерируемое, в git не вхо
 | `tcContentErrorView` | World-space сообщение «файл {полный путь} не найден» перед камерой; создаётся автоматически, если не задано в сцене |
 | `tcScenarioUI` | Показ/скрытие кнопок и текста финала, подписи A/B из JSON, подписка на кнопки, отладочные клавиши 1–4 |
 | `tcVirtualButton` | «Нажатие» кнопки: коллайдер + `Press()` → `tcScenarioUI.ButtonPressed(choice)`; хранит 3D-надпись `ChoiceLabel` и ореол `Halo`, который разгорается тем сильнее, чем ближе рука (см. 5.2) |
-| `tcFovPanelAnchor` | Ставит панель кнопок в нижнюю часть поля зрения: 0.5 м от глаз, 32° ниже оси взгляда, лицом к пользователю |
+| `tcFovPanelAnchor` | Ставит панель кнопок в нижнюю часть поля зрения: 0.7 м от глаз, 7° ниже оси взгляда, лицом к пользователю |
 | `tcHeadsetRecenter` | Определяет надевание шлема (proximity sensor / возврат из паузы) и поворачивает XR Origin вокруг головы на `-yaw`, чтобы центр `VideoScreen` оказался перед пользователем |
-| `tcScenarioRestartGesture` | Распознаёт жест «шлем снят + взгляд в зенит ±10°» и перезапускает сценарий при следующем надевании |
+| `tcScenarioRestartGesture` | Распознаёт жест «шлем снят + взгляд в зенит ±10°», играет звук срабатывания и перезапускает сценарий при следующем надевании |
 | `tcLoadingScreen` | Чёрная заглушка «Загрузка...» перед глазами на время перезапуска (world-space Canvas у камеры, legacy Text) |
 | `tcSystemFont` (static) | Системный шрифт с кириллицей для legacy uGUI Text; общий для `tcContentErrorView` и `tcLoadingScreen` |
 | `tcHandControler` | Каждый кадр: кончик пальца из `PXR_Hand` → `Physics.OverlapSphere` → ближайшая `tcVirtualButton` → `Press()` |
@@ -194,6 +194,13 @@ tcScenarioLogger.LogEnding() закрывает строку журнала.
 чёрный кадр, пока `VideoPlayer` готовит первый ролик. Если рестарт отменился (шлем сняли
 в течение задержки) или компонент выключили, заглушка прячется сразу.
 
+В момент распознавания жеста (шлем ещё снят) играет короткий звук «ding» —
+`Assets/Resources/Sounds/ding.wav` (2.5 с), 2D-источник на `tcScenarioManager`. Человек,
+держащий шлем в руках, слышит, что сброс сработал, не надевая шлем; на сам рестарт звук
+не завязан и играет ровно один раз на срабатывание. Клип грузится через `Resources.Load`
+(«Sounds/ding»), потому что компонент создаётся в рантайме и ссылки в сцене у него нет;
+поле `triggerClip` позволяет задать другой клип в инспекторе.
+
 В редакторе снятие/надевание имитируется клавишей `U`: нажмите `U` (шлем «снят»), поднимите
 камеру вверх и подождите 0.4 с, затем нажмите `U` ещё раз — сценарий перезапустится.
 
@@ -230,15 +237,24 @@ World Space-канвасе `EndingOverlay` — дочернем объекте `
 **Ореол по близости руки.** У каждой кнопки (`VirtualButtonA` / `VirtualButtonB` /
 `VirtualButtonRestart`) в рантайме появляется дочерний объект `Halo` — квад с аддитивным
 материалом `Custom/ButtonHalo` (`Assets/Shaders/ButtonHalo.shader`). Раз в кадр
-`tcVirtualButton.Update()` меряет расстояние от суставов руки (`PXR_Hand.handJoints`:
-ладонь и кончики большого и указательного пальцев) до **поверхности** коллайдера кнопки
-(`Collider.ClosestPoint`) и переводит его в яркость: на `glowStartDistance` (0.35 м) ореол
-ещё не горит, на `glowFullDistance` (0.08 м) — максимум. Кривая — `SmoothStep`,
-сглаживание — `1 − exp(−glowSmoothing·dt)`, поэтому отклик не зависит от FPS и не дёргается
-вместе с шумом трекинга. В максимуме ореол добавляет цвет вокруг кнопки
-(`glowMaxAlpha` = 0.85, размер `glowHaloScale` = 1.6 от кнопки) и слегка высветляет саму
-кнопку (`glowFaceTint` = 0.35). Цвет берётся из материала кнопки (A — красный, B — синий,
-Restart — зелёный, флаг `glowTintFromButton`) и подмешивается к белому.
+`tcVirtualButton` меряет расстояние от суставов руки (`PXR_Hand.handJoints`: ладонь и
+кончики большого и указательного пальцев) до **поверхности** коллайдера кнопки
+(`Collider.ClosestPoint`), и **горит только та включённая кнопка, к которой рука ближе**:
+`ResolveGlowOwner()` выбирает владельца один раз на кадр по статическому списку включённых
+кнопок, остальные гасят ореол. Гистерезис переключения — 2 см: на равном удалении между
+A и B ореол не мигает, а смена владельца сглажена тем же `glowSmoothing`. Расстояние
+переводится в яркость: на `glowStartDistance` (0.35 м) ореол ещё не горит, на
+`glowFullDistance` (0.08 м) — максимум; кривая — `SmoothStep`, сглаживание —
+`1 − exp(−glowSmoothing·dt)`, поэтому отклик не зависит от FPS и не дёргается вместе с
+шумом трекинга. Шейдер рисует не радиальный градиент, а **светящуюся полосу вдоль силуэта
+кнопки**: расстояние до прямоугольника кнопки считается в UV квада (квад в `glowHaloScale` =
+1.9 раза больше кнопки, поэтому её кромка — на `_EdgeExtent` = 1/1.9), полоса шириной
+`glowRingWidth` = 0.45 имеет максимум ровно на кромке, и у кромки цвет подмешивается к белому
+(`glowRingWhite` = 0.5) — иначе на насыщенном цвете кнопки свечение бледное, в LDR канал уже
+упирается в максимум. Центр кнопки остаётся чистым, там надпись выбора; лицевая грань лишь
+слегка подсвечивается (`glowFill` = 0.15 и сдвиг материала `glowFaceTint` = 0.5). Цвет берётся
+из материала кнопки (A — красный, B — синий, Restart — зелёный, флаг `glowTintFromButton`)
+и подмешивается к белому (55 %).
 
 Кнопки ищут руку сами (`FindObjectsByType<PXR_Hand>` раз в секунду, выключенные руки
 пропускаются), поэтому ореол работает без ссылок в инспекторе и независимо от
@@ -425,7 +441,7 @@ legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial �
   постоянно смещается вместе с головой.
 - **Панель кнопок**: `VirtualButtonPanel` — дочерний объект `Main Camera`, поэтому повторяет
   движение головы без задержки. `tcFovPanelAnchor` пересчитывает локальную позу панели по
-  `distance` (0.5 м) и `pitchDown` (32°): кнопки всегда в нижней части поля зрения, лицом к
+  `distance` (0.7 м) и `pitchDown` (7°): кнопки всегда в нижней части поля зрения, лицом к
   пользователю. `distance` измеряется от глаз до центра панели по оси взгляда.
 - **Центрирование при надевании**: `tcHeadsetRecenter` на XR Origin. Presence приходит
   событием `PXR_Plugin.System.UserPresenceChangedAction` и опросом
@@ -439,8 +455,8 @@ legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial �
   `ScenarioManager.Awake` добавляет его сам). Presence — те же источники, что у центрирования
   (`UPxr_GetPSensorState` / `UserPresenceChangedAction`, при недоступном сенсоре —
   `PXR_HMD.userPresence`); поза — возвышение оси взгляда камеры. Шлем снят + взгляд в зенит
-  ±10° дольше 0.4 с → рестарт при следующем надевании (см. 5.2). В редакторе наличие шлема
-  имитирует клавиша `U`.
+  ±10° дольше 0.4 с → звук «ding» из `Assets/Resources/Sounds/ding.wav` (2D-источник) и рестарт
+  при следующем надевании (см. 5.2). В редакторе наличие шлема имитирует клавиша `U`.
 - **Контроллеры**: XRI `XR Interaction Manager` присутствует, но текущая логика кнопок завязана
   на физические коллайдеры и трекинг рук, а не на XRI-интеракторы.
 
@@ -476,13 +492,14 @@ legacy uGUI Text с системным шрифтом (Roboto на PICO, Arial �
 | Поменять шрифт экрана финала | `tcScenarioUI` на `tcScenarioManager`: поле `endingFont` (OTF/TTF с кириллицей, сейчас `Assets/Fonts/Inter/Inter-Regular.otf`); из него при старте создаётся динамический TMP-шрифт |
 | Поменять место/размер сообщения об ошибке | `tcContentErrorView` на `tcScenarioManager`: `distance` (м от глаз), `width`/`height` (м), `verticalOffset` (м, отрицательное — ниже оси взгляда) |
 | Поменять имя/разделитель файла журнала | `tcScenarioLogger` на `tcScenarioManager`: `fileName`, `fieldSeparator` (по умолчанию `session_log.csv` и «,») |
-| Настроить ореол кнопок | `tcVirtualButton`: `glowEnabled`, `glowStartDistance`/`glowFullDistance` (м), `glowMaxAlpha`, `glowFaceTint`, `glowHaloScale`, `glowSmoothing`, `glowTintFromButton`, `glowColor`; крутизна спада — свойство `_Falloff` шейдера `Assets/Shaders/ButtonHalo.shader` |
+| Настроить ореол кнопок | `tcVirtualButton`: `glowEnabled`, `glowStartDistance`/`glowFullDistance` (м), `glowMaxAlpha`, `glowFaceTint`, `glowHaloScale`, `glowRingWidth`, `glowRingWhite`, `glowFill`, `glowSmoothing`, `glowTintFromButton`, `glowColor`; мягкость полосы — `_RingFalloff`/`_FillFalloff` в `Assets/Shaders/ButtonHalo.shader` |
 | Добавить тип узла | Расширить `ScenarioNodeKind`, обработку в `ScenarioManager.EnterNode`, валидацию в `tcScenarioHolder` |
 | Поменять форму экрана видео | Меш `VideoScreen` + материал; сам кадр — `VideoRenderTexture` (учитывать SBS-раскладку в шейдере) |
 | Поменять место/наклон панели кнопок | `tcFovPanelAnchor` на `VirtualButtonPanel`: `distance` (м от глаз), `pitchDown` (градусы ниже оси взгляда) |
 | Поменять цель/поведение центрирования | `tcHeadsetRecenter` на XR Origin: `centerTarget`, `recenterOnStart`, `recenterOnResume`, `presencePollInterval`, `settleDelay`, `minRecenterInterval`; выключить компонент — отключить центрирование |
 | Настроить сброс жестом «снят + смотрит вверх» | `tcScenarioRestartGesture` (добавьте его на `tcScenarioManager` заранее, чтобы менять поля в инспекторе; иначе создаётся в рантайме с умолчаниями): `upPitch` (90° — зенит), `pitchTolerance` (±10°), `poseHoldSeconds` (0.4 с), `restartDelay` (0.2 с), `presencePollInterval`; в редакторе клавиша `U` имитирует снятие/надевание |
 | Настроить заглушку «Загрузка...» | `tcLoadingScreen` на `tcScenarioManager` (создаётся в рантайме; можно добавить заранее): `message`, `distance` (0.35 м от глаз), `size` (1.4 м), `fontSize`, `minVisibleSeconds` (0.6 с) |
+| Поменять звук срабатывания жеста | `tcScenarioRestartGesture`: `triggerClip` (по умолчанию `Resources/Sounds/ding`), `triggerVolume`; сам файл — `Assets/Resources/Sounds/ding.wav` |
 | Настроить параметры PICO (частота, foveation, MRC) | `Assets/XR/Settings/PXR_Settings.asset`, `Assets/Resources/PICOProjectSetting.asset`, компонент `PXR_Manager` в сцене |
 | Добавить сцену | Build Settings: новая сцена + переход через `SceneManager` (сейчас сцена одна) |
 
