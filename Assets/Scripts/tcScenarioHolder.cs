@@ -1,36 +1,74 @@
-
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using UnityEngine;
 
 public class tcScenarioHolder : MonoBehaviour
 {
     [Header("Scenario Source")]
+    [Tooltip("Имя файла сценария в persistent storage. Расширение .json добавляется, " +
+             "если его нет.")]
     [SerializeField] private string jsonFileName = "scenario";
 
     private ScenarioConfig config;
     private Dictionary<string, ScenarioNodeData> nodes;
+
+    /// <summary>
+    /// Полный путь файла, который не удалось найти/прочитать при последнем
+    /// вызове <see cref="LoadScenario"/>. null, если ошибки не было.
+    /// </summary>
+    public string LastErrorPath { get; private set; }
 
     public string StartNodeId =>
         config != null ? config.startNodeId : null;
 
     public int NodeCount => nodes != null ? nodes.Count : 0;
 
+    // Узлы в порядке JSON — для тех, кому нужны данные всех узлов
+    // (например, журналу прохождений нужны тексты финалов).
+    public IReadOnlyList<ScenarioNodeData> Nodes =>
+        config != null && config.nodes != null
+            ? config.nodes
+            : Array.Empty<ScenarioNodeData>();
+
     public bool IsLoaded => nodes != null;
 
     public bool LoadScenario()
     {
+        LastErrorPath = null;
 
-        Debug.Log("DIAGNOSTIC: tcScenarioHolder.LoadScenario() вызван", this);
+        string fileName = string.IsNullOrWhiteSpace(jsonFileName)
+            ? "scenario"
+            : jsonFileName.Trim();
 
-        TextAsset jsonFile =
-            Resources.Load<TextAsset>(jsonFileName);
+        if (!fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            fileName += ".json";
 
-        if (jsonFile == null)
+        // Контент живёт в persistent storage, а не в Resources: имя файла
+        // ищется в Application.persistentDataPath (на PICO —
+        // /sdcard/Android/data/<package>/files).
+        string fullPath = ContentStorage.GetPath(fileName);
+
+        if (fullPath == null || !File.Exists(fullPath))
         {
+            LastErrorPath = fullPath;
+            Debug.LogError($"файл {fullPath} не найден", this);
+            return false;
+        }
+
+        string json;
+
+        try
+        {
+            json = File.ReadAllText(fullPath, Encoding.UTF8);
+        }
+        catch (Exception exception)
+        {
+            LastErrorPath = fullPath;
             Debug.LogError(
-                $"Не найден файл Resources/{jsonFileName}.json",
-                this
-            );
+                $"Не удалось прочитать файл {fullPath}: {exception.Message}",
+                this);
             return false;
         }
 
@@ -38,16 +76,13 @@ public class tcScenarioHolder : MonoBehaviour
 
         try
         {
-            loadedConfig = JsonUtility.FromJson<ScenarioConfig>(
-                jsonFile.text
-            );
+            loadedConfig = JsonUtility.FromJson<ScenarioConfig>(json);
         }
-        catch (System.Exception exception)
+        catch (Exception exception)
         {
             Debug.LogError(
-                $"Ошибка чтения JSON: {exception.Message}",
-                this
-            );
+                $"Ошибка чтения JSON {fullPath}: {exception.Message}",
+                this);
             return false;
         }
 
@@ -55,7 +90,7 @@ public class tcScenarioHolder : MonoBehaviour
             loadedConfig.nodes == null ||
             string.IsNullOrWhiteSpace(loadedConfig.startNodeId))
         {
-            Debug.LogError("JSON сценария имеет неверную структуру.", this);
+            Debug.LogError($"JSON сценария имеет неверную структуру: {fullPath}", this);
             return false;
         }
 
@@ -66,7 +101,7 @@ public class tcScenarioHolder : MonoBehaviour
         {
             if (node == null || string.IsNullOrWhiteSpace(node.id))
             {
-                Debug.LogError("У узла отсутствует ID.", this);
+                Debug.LogError($"У узла отсутствует ID ({fullPath}).", this);
                 return false;
             }
 
@@ -118,7 +153,7 @@ public class tcScenarioHolder : MonoBehaviour
         config = loadedConfig;
         nodes = loadedNodes;
 
-        Debug.Log($"Сценарий загружен. Узлов: {NodeCount}", this);
+        Debug.Log($"Сценарий загружен из {fullPath}. Узлов: {NodeCount}", this);
         return true;
     }
 

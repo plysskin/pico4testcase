@@ -4,11 +4,15 @@ using UnityEngine.Video;
 
 public class tcVideoController : MonoBehaviour
 {
-
-   
     [SerializeField] private VideoPlayer videoPlayer;
 
     public event Action PlaybackFinished;
+
+    /// <summary>
+    /// Полный путь файла, который не удалось найти при последнем вызове
+    /// <see cref="PlayVideo"/>. null, если ошибки не было.
+    /// </summary>
+    public string LastErrorPath { get; private set; }
 
     private void Awake()
     {
@@ -20,15 +24,23 @@ public class tcVideoController : MonoBehaviour
 
         videoPlayer.playOnAwake = false;
         videoPlayer.isLooping = false;
-        videoPlayer.source = VideoSource.VideoClip;
-        videoPlayer.errorReceived += 
+        videoPlayer.source = VideoSource.Url;
+
+        videoPlayer.errorReceived +=
             (src, msg) => Debug.LogError($"VideoPlayer error: {msg}", this);
 
         videoPlayer.loopPointReached += OnVideoFinished;
     }
 
+    /// <summary>
+    /// Включает видео из persistent storage. Ролик ищется по имени
+    /// (videoId из scenario.json) среди поддерживаемых расширений,
+    /// воспроизводится через file://-URL.
+    /// </summary>
     public bool PlayVideo(string videoId)
     {
+        LastErrorPath = null;
+
         if (videoPlayer == null)
             return false;
 
@@ -38,22 +50,23 @@ public class tcVideoController : MonoBehaviour
             return false;
         }
 
-        VideoClip clip = Resources.Load<VideoClip>(videoId);
-
-        if (clip == null)
+        if (!ContentStorage.TryResolveFile(
+                videoId,
+                ContentStorage.VideoExtensions,
+                out string fullPath,
+                out string expectedPath))
         {
-            Debug.LogError(
-                $"Не найден видеоролик Resources/{videoId}",
-                this
-            );
+            LastErrorPath = expectedPath;
+            Debug.LogError($"файл {expectedPath} не найден", this);
             return false;
         }
 
         videoPlayer.Stop();
-        videoPlayer.clip = clip;
+        videoPlayer.source = VideoSource.Url;
+        videoPlayer.url = ContentStorage.ToFileUrl(fullPath);
         videoPlayer.Play();
 
-        Debug.Log($"Запущено видео: {videoId}", this);
+        Debug.Log($"Запущено видео: {fullPath}", this);
         return true;
     }
 
@@ -69,4 +82,3 @@ public class tcVideoController : MonoBehaviour
             videoPlayer.loopPointReached -= OnVideoFinished;
     }
 }
-

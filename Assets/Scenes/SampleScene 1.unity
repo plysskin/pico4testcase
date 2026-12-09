@@ -831,7 +831,7 @@ Transform:
   m_GameObject: {fileID: 874321500}
   serializedVersion: 2
   m_LocalRotation: {x: -0.0000000026685167, y: 0.99813485, z: 0.061048545, w: -0.00000004362986}
-  m_LocalPosition: {x: 0, y: -0.060934674, z: 0.49627307}
+  m_LocalPosition: {x: 0, y: -0.08530854, z: 0.69478232}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -839,7 +839,7 @@ Transform:
   - {fileID: 1793334381}
   - {fileID: 1397457677}
   m_Father: {fileID: 1375737369}
-  m_LocalEulerAnglesHint: {x: 32, y: 180, z: 0}
+  m_LocalEulerAnglesHint: {x: 7, y: 180, z: 0}
 --- !u!114 &874321502
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -853,7 +853,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   view: {fileID: 1375737369}
-  distance: 0.5
+  distance: 0.7
   pitchDown: 7
 --- !u!1 &902856512
 GameObject:
@@ -1923,6 +1923,18 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   choice: 1
   scenarioUIManager: {fileID: 0}
+  glowEnabled: 1
+  glowStartDistance: 0.45
+  glowFullDistance: 0.08
+  glowMaxAlpha: 0.92
+  glowFaceTint: 0.35
+  glowHaloScale: 2
+  glowRingWidth: 0.55
+  glowRingWhite: 0.5
+  glowFill: 0.25
+  glowSmoothing: 12
+  glowTintFromButton: 1
+  glowColor: {r: 1, g: 0.82, b: 0.55, a: 1}
 --- !u!1 &1468098900
 GameObject:
   m_ObjectHideFlags: 0
@@ -2508,6 +2520,18 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   choice: 2
   scenarioUIManager: {fileID: 0}
+  glowEnabled: 1
+  glowStartDistance: 0.35
+  glowFullDistance: 0.08
+  glowMaxAlpha: 0.85
+  glowFaceTint: 0.35
+  glowHaloScale: 2
+  glowRingWidth: 0.55
+  glowRingWhite: 0.5
+  glowFill: 0.25
+  glowSmoothing: 12
+  glowTintFromButton: 1
+  glowColor: {r: 1, g: 0.82, b: 0.55, a: 1}
 --- !u!65 &1793334378
 BoxCollider:
   m_ObjectHideFlags: 0
@@ -2591,7 +2615,7 @@ Transform:
   m_GameObject: {fileID: 1793334376}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalPosition: {x: 0, y: -0.1, z: 0}
   m_LocalScale: {x: 0.1, y: 0.0625, z: 0.02}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -2609,6 +2633,7 @@ GameObject:
   - component: {fileID: 1964602100}
   - component: {fileID: 1964602099}
   - component: {fileID: 1964602098}
+  - component: {fileID: 1964602102}
   m_Layer: 0
   m_Name: '[Building Block] PICO Hand Tracking XR Origin (XR Rig)'
   m_TagString: Untagged
@@ -2710,6 +2735,25 @@ Transform:
   - {fileID: 773190230}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1964602102
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1964602097}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b436eecc22e5482284bbc90cf43a5cb8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  xrOrigin: {fileID: 1964602100}
+  centerTarget: {fileID: 1396321854}
+  recenterOnStart: 1
+  recenterOnResume: 1
+  presencePollInterval: 0.2
+  settleDelay: 0.2
+  minRecenterInterval: 0.75
 --- !u!1 &2135461877
 GameObject:
   m_ObjectHideFlags: 0
@@ -2721,6 +2765,7 @@ GameObject:
   - component: {fileID: 2135461878}
   - component: {fileID: 2135461879}
   - component: {fileID: 2135461880}
+  - component: {fileID: 2135461881}
   m_Layer: 0
   m_Name: tcScenarioManager
   m_TagString: Untagged
@@ -2760,6 +2805,8 @@ MonoBehaviour:
   VideoController: {fileID: 1641448496}
   HandController: {fileID: 605202972}
   UIController: {fileID: 2135461880}
+  Logger: {fileID: 2135461881}
+  ContentErrorView: {fileID: 0}
   isVideoFinished: 0
 --- !u!114 &2135461880
 MonoBehaviour:
@@ -2777,8 +2824,24 @@ MonoBehaviour:
   buttonA: {fileID: 2145195964}
   buttonB: {fileID: 1397457678}
   endingText: {fileID: 1361026580}
+  endingFont: {fileID: 12800000, guid: bc924b340b6b4a76a6987b0ae1c1bc0b, type: 3}
+  endingView: {fileID: 1375737369}
   restartButton: {fileID: 1793334377}
   rightHand: {fileID: 3029536390279617181}
+--- !u!114 &2135461881
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2135461877}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 864fea53139441d48eeed05452308a61, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  fileName: session_log.csv
+  fieldSeparator: ','
 --- !u!1 &2145195959
 GameObject:
   m_ObjectHideFlags: 0
@@ -2902,6 +2965,18 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   choice: 0
   scenarioUIManager: {fileID: 0}
+  glowEnabled: 1
+  glowStartDistance: 0.45
+  glowFullDistance: 0.08
+  glowMaxAlpha: 0.92
+  glowFaceTint: 0.35
+  glowHaloScale: 2
+  glowRingWidth: 0.55
+  glowRingWhite: 0.5
+  glowFill: 0.25
+  glowSmoothing: 12
+  glowTintFromButton: 0
+  glowColor: {r: 0.21960786, g: 0.21960786, b: 0.21960786, a: 1}
 --- !u!4 &543450652370352023
 Transform:
   m_ObjectHideFlags: 0

@@ -16,8 +16,8 @@
 | 1 | Видео `.wmv` не воспроизводится на PICO 4 | P0 | открыта |
 | 2 | Подпись APK: Custom Keystore без пути и пароля | P0 | открыта |
 | 3 | В сборку попадала не та сцена | P0 | решена 30.10 |
-| 4 | Кириллица в тексте финала не отображается (TMP) | P1 | открыта |
-| 5 | Двойной вызов `PlayVideo` и пустой `videoId` для финалов | P1 | открыта |
+| 4 | Кириллица в тексте финала не отображается (TMP) | P1 | решена 25.11 |
+| 5 | Двойной вызов `PlayVideo` и пустой `videoId` для финалов | P1 | решена 24.11 |
 | 6 | Расхождение package id / версии между Player Settings и Build Profile | P1 | открыта |
 | 7 | `NullReferenceException` в инспекторе `PXR_Manager` | P2 | открыта |
 | 8 | Android Graphics API — только OpenGLES3 | P2 | открыта |
@@ -28,6 +28,10 @@
 | 13 | Две камеры `Main Camera` в сцене | P2 | открыта |
 | 14 | Нет сохранения прогресса | P2 | отложена |
 | 15 | `versionCode` всегда 1 | P2 | открыта |
+| 16 | PICO SDK 3.4.0: нет символов recenter/presence в `libPxrPlatform.so` | P2 | отложена |
+| 17 | Журнал прохождений живёт в sandbox приложения | P2 | открыта |
+| 18 | Overlay-UI в стерео виден только левому глазу | P1 | в работе |
+| 19 | SBS-видео показывает один глаз в оба (MultiPass + `unity_StereoEyeIndex`) | P0 | решена 16.11 |
 
 ---
 
@@ -51,6 +55,9 @@
   2. включить в импорте клипа `Transcode` → Codec `H.264` (Unity перекодирует при сборке).
 - **Ограничение контента:** видео должно остаться **side-by-side** — шейдер `SBSVideo.shader`
   делит кадр по глазам.
+- **Связано (24.11.2026):** контент читается из persistent storage, а `ContentStorage`
+  ищет только `.mp4/.m4v/.webm/.mkv/.mov`. Файл `.wmv` в папке контента не находится —
+  пользователь видит «файл ... не найден». Перекодирование в MP4 обязательно.
 
 ## 2. Подпись APK: Custom Keystore без пути и пароля
 
@@ -76,26 +83,34 @@
 
 ## 4. Кириллица в тексте финала не отображается (TMP)
 
-- **Приоритет:** P1 · **Статус:** открыта
+- **Приоритет:** P1 · **Статус:** решена 25.11.2026
 - **Симптом (ожидаемый):** вместо «Вы достигли финала 1» — пустые квадраты/ничего.
 - **Где:** `Assets/Resources/scenario.json` (`endingText`), TMP-компонент `Ending Text` в сцене;
   шрифт — `Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset`.
 - **Причина:** у шрифта `m_AtlasPopulationMode: 0` (Static), в атласе 250 глифов и **0 символов
-  в диапазоне кириллицы (U+0400–U+04FF)**.
-- **Как проверить:** запустить финал на устройстве/в Play Mode и посмотреть на `Ending Text`.
-- **Что сделать:** добавить кириллицу в атлас (Font Asset → Update Atlas / Character Set →
-  «Cyrillic»), либо подключить TTF с кириллицей (например, Roboto/Liberation с нужным диапазоном),
-  либо задать fallback-шрифт с кириллицей.
+  в диапазоне кириллицы (U+0400–U+04FF)**. Хотя в проекте есть динамический
+  `LiberationSans SDF - Fallback`, полагаться на него для финального экрана не стали:
+  нужен предсказуемый шрифт с полной кириллицей.
+- **Что сделано (25.11.2026):** добавлен Inter Regular (OFL,
+  `Assets/Fonts/Inter/Inter-Regular.otf` + `Inter-LICENSE.txt`). В `tcScenarioUI.Start()`
+  из OTF создаётся динамический TMP-шрифт (`TMP_FontAsset.CreateFontAsset`), и `Ending Text`
+  переключается на него: кириллица добавляется в атлас по мере вывода. Ссылка на шрифт —
+  поле `endingFont` компонента `tcScenarioUI`; при пустом поле остаётся прежний
+  `LiberationSans SDF`.
+- **Как проверить:** в `scenario.json` задать русский `endingText` (например,
+  «Вы достигли финала 1»), дойти до финала в Play Mode и на шлеме — текст читается,
+  квадратов/пустых глифов нет. Проверить оба глаза.
 
 ## 5. Двойной вызов `PlayVideo` и пустой `videoId` для финалов
 
-- **Приоритет:** P1 · **Статус:** открыта
-- **Где:** `Assets/Scripts/ScenarioManager.cs`, метод `EnterNode` (строки 137–143).
+- **Приоритет:** P1 · **Статус:** решена 24.11.2026
+- **Где:** `Assets/Scripts/ScenarioManager.cs`, метод `EnterNode`.
 - **Симптом:** видео стартует дважды (`Stop()` → `Play()` подряд), возможен рывок/перезапуск;
   для узлов `Ending` вызывается `PlayVideo("")` → warning «Не задан videoId» и лишний `Stop()`.
 - **Причина:** вызов продублирован — внутри `if (NodeKind == Video)` и сразу после него.
-- **Что сделать:** оставить один вызов внутри ветки `Video`; `SetPanorama` вызывать всегда
-  (он и так вне условия — это корректно).
+- **Что сделано (24.11.2026):** при переводе контента в persistent storage `EnterNode`
+  переписан: `SetPanorama` вызывается в узле любого типа, `PlayVideo` — один раз и только
+  для `Video`-узлов. Ошибка загрузки файла сразу показывается через `tcContentErrorView`.
 
 ## 6. Расхождение package id / версии между Player Settings и Build Profile
 
@@ -142,6 +157,9 @@
 - **Риски:** долгий старт (на устройстве первый кадр через ~40 с), давление на память, большой APK.
 - **Что сделать:** сжать панорамы (JPEG/BC7-кубмап), рассмотреть StreamingAssets/Addressables,
   включить `Compress Assets on Build` осознанно, проверить `GraphicsSettings` по текстурам.
+- **Связано (24.11.2026):** контент читается из persistent storage, файлы в `Assets/Resources`
+  в сборке больше не нужны. Удаление `scenario.json`, видео и EXR из `Resources` снимает
+  большую часть размера APK — отдельная задача на чистку.
 
 ## 11. Нет обработки `VideoPlayer.errorReceived`
 
@@ -186,3 +204,98 @@
 - **Где:** `ProjectSettings/ProjectSettings.asset` — `AndroidBundleVersionCode: 1`.
 - **Риск:** обновление поверх установленной сборки в сторе/через менеджер требует роста versionCode.
 - **Что сделать:** поднимать `versionCode` на каждый релизный билд (или автоматизировать в CI).
+
+## 16. PICO SDK 3.4.0: нет символов recenter/presence в `libPxrPlatform.so`
+
+- **Приоритет:** P2 · **Статус:** отложена · **Обнаружено:** 09.11.2026
+- **Где:** `G:\Unity Projects\PICO Unity SDK\Runtime\Android\PxrPlatform.aar` →
+  `jni/arm64-v8a/libPxrPlatform.so`.
+- **Симптом:** в native-библиотеке есть `Pxr_GetPSensorState`, но отсутствуют
+  `Pxr_ResetSensor` и `NativeConfig_GetUserPresence`, хотя C#-обёртки объявлены:
+  `PXR_Plugin.Sensor.UPxr_ResetSensor` и `PXR_Utility.IsUserPresent`. Вызовы этих методов
+  на устройстве ожидаемо дают `EntryPointNotFoundException`. `PXR_Enterprise.Recenter()`
+  доступен только на enterprise-устройствах (PICO 4 Enterprise и т.п.), поэтому для
+  consumer-устройства не подходит.
+- **Обход:** presence — `PXR_Plugin.Sensor.UPxr_GetPSensorState()` (символ присутствует);
+  recenter — поворот XR Origin вокруг головы через
+  `XROrigin.RotateAroundCameraUsingOriginUp(-yaw)` в `tcHeadsetRecenter`; резервные
+  триггеры — возврат фокуса/выход из паузы.
+- **Что сделать:** при обновлении PICO SDK проверить наличие символов и при появлении
+  публичного yaw-recenter API перейти на него; до этого не вызывать отсутствующие обёртки.
+
+## 17. Журнал прохождений живёт в sandbox приложения
+
+- **Приоритет:** P2 · **Статус:** открыта · **Обнаружено:** 12.11.2026
+- **Где:** `Assets/Scripts/tcScenarioLogger.cs`,
+  `Application.persistentDataPath/session_log.csv`.
+- **Симптом:** файл журнала лежит во внутреннем каталоге приложения
+  (`/sdcard/Android/data/<package>/files/`), к нему нет доступа из штатного файлового менеджера
+  шлема; забрать его можно только через `adb pull` (или если приложение само отдаст файл).
+- **Риски:** после полного удаления приложения журнал пропадает; без adb данные недоступны;
+  имя каталога зависит от package id (см. #6 — package id расходится между Player Settings
+  и Build Profile).
+- **Что сделать:** при необходимости — сохранять журнал в общий каталог (`/sdcard/Documents`),
+  экспортировать в `Downloads` по кнопке или отправлять на сервер; до этого путь брать из лога
+  `Журнал прохождений: ...` (`adb logcat`).
+
+## 18. Overlay-UI в стерео виден только левому глазу
+
+- **Приоритет:** P1 · **Статус:** в работе · **Обнаружено:** 12.11.2026
+- **Симптом:** надпись «Вы достигли финала» и кнопка рестарта видны только одним глазом
+  (в левом), в правом — пусто. Кнопки A/B при этом видны нормально.
+- **Где:** `Assets/Scenes/SampleScene 1.unity` — объект `Canvas`, `Render Mode = Screen Space - Overlay`
+  (`m_RenderMode: 0`); дети — `ButtonA`, `ButtonB`, `Ending Text`, `RestartButton`.
+- **Причина:** Screen Space - Overlay-канвас рисуется поверх стерео-буфера и не разделяется
+  по глазам: в HMD его видит только левый глаз. Кнопки A/B видны обоим глазам потому, что
+  они дополнительно есть в мире (`VirtualButtonA` / `VirtualButtonB` в `VirtualButtonPanel`),
+  а у текста финала и рестарта мировых дублей нет.
+- **Что сделано (12.11.2026):** `tcScenarioUI` при входе в узел `Ending` переносит блок финала
+  (текст + рестарт) в `Main Camera` на 0.5 м, на 10° ниже оси взгляда, лицом к пользователю —
+  это обычный мировой UI, он рендерится в оба глаза. Новое поле — `endingView` на `tcScenarioUI`.
+- **Исправлено (25.11.2026):** первая реализация оказалась нерабочей. Общего родителя у текста
+  (Overlay-канвас) и мирового `VirtualButtonRestart` нет, поэтому код создавал `EndingOverlay`
+  из `Ending Text` и переносил туда кнопку рестарта: текст выпадал из Canvas и не рендерился
+  вообще, а кнопка рестарта меняла масштаб/позу. Теперь `tcScenarioUI.Start()` один раз создаёт
+  World Space-канвас `EndingOverlay` под `Main Camera` и переносит туда **только** `Ending Text`
+  (0.5 м, 10° вниз, 0.55×0.18 м). `VirtualButtonRestart` не переносится и остаётся
+  в `VirtualButtonPanel`.
+- **Как проверить:** дойти до финала на шлеме — текст виден в обоих глазах; кнопка рестарта
+  стоит на своём месте в панели (0.5 м, 32° вниз) и срабатывает пальцем.
+- **Что осталось:** `Canvas` всё ещё Screen Space - Overlay, в нём лежат только легаси-кнопки
+  A/B и `RestartButton` (не используются, дублируют мировые); в стерео они не видны —
+  при чистке их можно удалить.
+
+## 19. SBS-видео показывает кадр одного глаза в оба глаза
+
+- **Приоритет:** P0 · **Статус:** решена 16.11.2026 · **Обнаружено:** 16.11.2026
+- **Симптом:** `VideoScreen` должен показывать side-by-side видео, а по факту в оба глаза
+  выводится одна и та же половина SBS-кадра (левая) — стереоэффекта нет, изображение плоское.
+- **Где:** `Assets/Shaders/SBSVideo.shader` (выбор половины кадра по глазу),
+  `Assets/XR/Settings/PXR_Settings.asset` (`stereoRenderingModeAndroid`).
+- **Причина:** `stereoRenderingModeAndroid` стоял в `0` = **MultiPass** (Android грузит
+  `PXR_Loader` → `PXR_Settings.GetStereoRenderingMode()`). В MultiPass Unity не определяет ни
+  `UNITY_STEREO_INSTANCING_ENABLED`, ни `UNITY_STEREO_MULTIVIEW_ENABLED`, ни `UNITY_SINGLE_PASS_STEREO`.
+  В этой ветке `UnityInstancing.cginc` все stereo-макросы (`UNITY_VERTEX_OUTPUT_STEREO`,
+  `UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO`, `UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX`) раскрываются
+  **в пустоту**, а `unity_StereoEyeIndex` перестаёт быть per-eye и читается из общего
+  `UnityPerFrame`-cbuffer (`UnityShaderVariables.cginc`), где он равен `0` в **обоих** проходах.
+  Поэтому `uv.x * 0.5 + (eye == 0 ? 0 : 0.5)` всегда давал левую половину. Сам шейдер при этом
+  был написан по образцу URP `UnlitForwardPass.hlsl` — то есть ошибка не в его логике, а в том,
+  что он рассчитан только на однопроходный стерео.
+- **Что сделано (16.11.2026):**
+  1. `PXR_Settings.asset`: `stereoRenderingModeAndroid: 0` → `1` (**Multiview**) — это и есть
+     рекомендуемый PICO режим (`PXR_ProjectValidationRecommend`), при котором stereo-макросы работают.
+     MSAA у `Mobile_RPAsset` уже `1`, так что ограничение «URP+GLES3+MultiPass без MSAA» не мешает.
+  2. `SBSVideo.shader`: глаз теперь берётся из `GetStereoEyeIndex()` с явным `#if` по реальным
+     stereo-макросам. В однопроходных режимах работает `unity_StereoEyeIndex`; в MultiPass
+     функция возвращает `0` и в коде явно описан этот случай — тихого «единого глаза»
+     больше не замаскировать. Шейдер по-прежнему требует однопроходный стерео (Multiview),
+     что и зафиксировано в настройках выше.
+- **Как проверить:** на шлеме запустить SBS-ролик (`video_sbs_test_1/2` в persistent storage,
+  не в `Resources`) —
+  каждый глаз видит свою половину кадра, картинка объёмная; при переключении
+  PICO → Stereo Rendering Mode между Multiview и MultiPass результат не меняется;
+  в `adb logcat` нет ошибок варианта шейдера.
+- **Регрессионный чек:** после правки стерео настроек собрать и смотреть оба режима;
+  если снова появилось «одно и то же в оба глаза» — первым делом проверить
+  `stereoRenderingModeAndroid` в `PXR_Settings.asset` (должно быть `1` = Multiview).
